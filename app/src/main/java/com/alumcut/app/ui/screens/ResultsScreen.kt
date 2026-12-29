@@ -310,7 +310,7 @@ fun ResultsScreen(
                             val leftovers = pr.leftoversByProfile[profile].orEmpty()
                             if (cuts.isNotEmpty()) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(profile.displayName, style = MaterialTheme.typography.labelLarge, color = AlumTealDark)
+                                    Text(profile.displayName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                     val cutSummary = cuts.joinToString(", ") { c ->
                                         val reuse = if (c.reusedFromPartition != null) " ↺" else ""
                                         "B${c.barNumber}:${formatLength(c.lengthMm, unit)}$reuse"

@@ -1,9 +1,7 @@
 package com.alumcut.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,7 +50,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,8 +64,6 @@ import com.alumcut.app.model.formatLength
 import com.alumcut.app.model.parseLengthToMm
 import com.alumcut.app.ui.components.PartitionGridCanvas
 import com.alumcut.app.ui.theme.AlumAmber
-import com.alumcut.app.ui.theme.AlumGridBg
-import com.alumcut.app.ui.theme.AlumTealDark
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -254,22 +250,27 @@ fun WorkingScreen(
                 }
             }
 
-            // Main gridded working area: Left=Rows dropdown, Center=Canvas (horizontally scrollable for up to 15 cols), Right=Row height boxes
+            // Main gridded working area: Left=Rows dropdown, Center=Auto-fit Canvas, Right=Row height boxes
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = AlumGridBg,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                val gridHeight = when {
+                    wall.rows >= 5 -> 420.dp
+                    wall.rows == 4 -> 360.dp
+                    else -> 310.dp
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(310.dp)
+                        .height(gridHeight)
                         .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Left side: Rows dropdown (1..6)
-                    Box(modifier = Modifier.width(64.dp)) {
+                    Box(modifier = Modifier.width(60.dp)) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -283,8 +284,8 @@ fun WorkingScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text("Rows", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${wall.rows}", style = MaterialTheme.typography.titleMedium, color = AlumTealDark, fontWeight = FontWeight.Bold)
-                                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("${wall.rows}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                             }
                         }
                         DropdownMenu(expanded = rowsExpanded, onDismissRequest = { rowsExpanded = false }) {
@@ -300,13 +301,12 @@ fun WorkingScreen(
                         }
                     }
 
-                    // Center: Interactive grid canvas (scroll horizontally when columns > 5)
-                    val canvasMinWidth = (wall.columns * 68).coerceAtLeast(220).dp
+                    // Center: Auto-fitted interactive grid canvas (always fits cleanly on screen)
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .horizontalScroll(rememberScrollState()),
+                            .padding(horizontal = 2.dp),
                     ) {
                         PartitionGridCanvas(
                             wall = wall,
@@ -314,18 +314,29 @@ fun WorkingScreen(
                             onToggleHorizontal = onToggleHorizontal,
                             onToggleVertical = onToggleVertical,
                             onDoubleTapCell = onDoubleTapCell,
-                            modifier = Modifier.width(canvasMinWidth),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
 
                     // Right side: Editable row height input box per row (TOP row -> BOTTOM row)
                     Column(
                         modifier = Modifier
-                            .width(78.dp)
+                            .width(80.dp)
                             .fillMaxHeight()
-                            .padding(start = 4.dp, top = 16.dp, bottom = 28.dp),
+                            .padding(start = 2.dp, top = 8.dp, bottom = 14.dp),
                         verticalArrangement = Arrangement.SpaceEvenly,
                     ) {
+                        val rowFieldColors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedLabelColor = MaterialTheme.colorScheme.primary,
+                            unfocusedLabelColor = MaterialTheme.colorScheme.primary,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                        )
                         for (r in (wall.rows - 1) downTo 0) {
                             val currentVal = wall.rowHeightsMm.getOrElse(r) { 690 }
                             var rowText by remember(wall.id, wall.rows, r, unit, currentVal) {
@@ -344,9 +355,18 @@ fun WorkingScreen(
                                         }
                                     }
                                 },
-                                label = { Text("R${r + 1}", style = MaterialTheme.typography.labelSmall) },
+                                label = {
+                                    Text(
+                                        "R${r + 1}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    )
+                                },
                                 singleLine = true,
-                                textStyle = MaterialTheme.typography.labelMedium,
+                                textStyle = MaterialTheme.typography.labelMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                colors = rowFieldColors,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth(),
                             )

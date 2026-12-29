@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,12 +14,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import com.alumcut.app.model.DoubleDoorStyle
 import com.alumcut.app.model.PartitionWall
@@ -26,8 +27,8 @@ import com.alumcut.app.model.UnitSystem
 import com.alumcut.app.model.formatLength
 import com.alumcut.app.ui.theme.AlumAmber
 import com.alumcut.app.ui.theme.AlumKickBlue
-import com.alumcut.app.ui.theme.AlumTealDark
 import kotlin.math.abs
+import kotlin.math.min
 
 private data class GridGeometry(
     val xCoords: List<Float>, // size cols + 1, left to right
@@ -35,7 +36,9 @@ private data class GridGeometry(
 )
 
 /**
- * Interactive LTZ partition wall grid canvas.
+ * Auto-fitted interactive LTZ partition wall grid canvas.
+ * - Uniformly scales and centers the full partition diagram inside available screen bounds.
+ * - Adapts colors cleanly to both Light Mode and Dark Mode.
  * - Single-tap any grid line segment to toggle highlight / de-highlight (shape the wall).
  * - Double-tap any cell to mark or unmark a door.
  * - Does NOT display x1/y1 designations on screen (per spec).
@@ -51,6 +54,12 @@ fun PartitionGridCanvas(
 ) {
     var geom by remember { mutableStateOf<GridGeometry?>(null) }
 
+    val outerFrameColor = MaterialTheme.colorScheme.primary
+    val innerDividerColor = MaterialTheme.colorScheme.secondary
+    val labelArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+    val doorTagArgb = MaterialTheme.colorScheme.tertiary.toArgb()
+    val glassFillColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+
     Canvas(
         modifier = modifier
             .fillMaxSize()
@@ -58,7 +67,7 @@ fun PartitionGridCanvas(
                 detectTapGestures(
                     onTap = { offset ->
                         val g = geom ?: return@detectTapGestures
-                        val hitThreshold = 26f
+                        val hitThreshold = 24f
                         var bestDist = hitThreshold
                         var hitAction: (() -> Unit)? = null
 
@@ -68,7 +77,7 @@ fun PartitionGridCanvas(
                             for (c in 0 until wall.columns) {
                                 val x1 = g.xCoords.getOrNull(c) ?: continue
                                 val x2 = g.xCoords.getOrNull(c + 1) ?: continue
-                                if (offset.x in (x1 + 10f)..(x2 - 10f)) {
+                                if (offset.x in (x1 + 6f)..(x2 - 6f)) {
                                     val d = abs(offset.y - y)
                                     if (d < bestDist) {
                                         bestDist = d
@@ -84,7 +93,7 @@ fun PartitionGridCanvas(
                             for (r in 0 until wall.rows) {
                                 val yBot = g.yCoords.getOrNull(r) ?: continue
                                 val yTop = g.yCoords.getOrNull(r + 1) ?: continue
-                                if (offset.y in (yTop + 10f)..(yBot - 10f)) {
+                                if (offset.y in (yTop + 6f)..(yBot - 6f)) {
                                     val d = abs(offset.x - x)
                                     if (d < bestDist) {
                                         bestDist = d
@@ -116,49 +125,58 @@ fun PartitionGridCanvas(
                 )
             },
     ) {
-        val padLeft = 18f
-        val padRight = 18f
-        val padTop = 26f
-        val padBottom = 38f
+        val padLeft = 10f
+        val padRight = 10f
+        val padTop = 14f
+        val padBottom = 30f
 
-        val availW = (size.width - padLeft - padRight).coerceAtLeast(40f)
-        val availH = (size.height - padTop - padBottom).coerceAtLeast(40f)
+        val availW = (size.width - padLeft - padRight).coerceAtLeast(32f)
+        val availH = (size.height - padTop - padBottom).coerceAtLeast(32f)
 
         val bayWidths = wall.computedBayWidthsMm()
         val rowHeights = wall.rowHeightsMm.take(wall.rows).map { it.coerceAtLeast(100) }
         val totalW = bayWidths.sum().coerceAtLeast(1).toFloat()
         val totalH = rowHeights.sum().coerceAtLeast(1).toFloat()
 
-        // Build proportional x coords left -> right
-        val xs = mutableListOf(padLeft)
+        // Uniform aspect-preserving auto-fit centered inside available bounds
+        val scale = min(availW / totalW, availH / totalH)
+        val drawW = totalW * scale
+        val drawH = totalH * scale
+        val originX = padLeft + (availW - drawW) / 2f
+        val originY = padTop + (availH - drawH) / 2f
+
+        val xs = mutableListOf(originX)
         var accX = 0f
         for (bw in bayWidths) {
             accX += bw
-            xs.add(padLeft + (accX / totalW) * availW)
+            xs.add(originX + accX * scale)
         }
 
-        // Build proportional y coords BOTTOM (index 0) -> TOP (index rows)
-        val ys = mutableListOf(padTop + availH)
+        // BOTTOM (index 0) -> TOP (index rows)
+        val bottomY = originY + drawH
+        val ys = mutableListOf(bottomY)
         var accY = 0f
         for (rh in rowHeights) {
             accY += rh
-            ys.add(padTop + availH - (accY / totalH) * availH)
+            ys.add(bottomY - accY * scale)
         }
 
         geom = GridGeometry(xs, ys)
 
-        val inactiveDash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-        val swingDash = PathEffect.dashPathEffect(floatArrayOf(7f, 6f), 0f)
+        val inactiveDash = PathEffect.dashPathEffect(floatArrayOf(7f, 7f), 0f)
+        val swingDash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+        val outerStroke = (if (wall.columns > 8) 4.5f else 6.8f)
+        val innerStroke = (if (wall.columns > 8) 3.0f else 4.6f)
 
         val bayLabelPaint = Paint().apply {
             isAntiAlias = true
-            color = 0xFF334155.toInt()
-            textSize = 21f
+            color = labelArgb
+            textSize = if (wall.columns > 6) 14f else 18f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
-        // 1. Cell fills (light glazing tint for active cells, amber tint for doors)
+        // 1. Cell fills
         for (r in 0 until wall.rows) {
             val yBot = ys[r]
             val yTop = ys[r + 1]
@@ -171,55 +189,46 @@ fun PartitionGridCanvas(
 
                 if (isDoor) {
                     drawRect(
-                        color = AlumAmber.copy(alpha = 0.16f),
+                        color = AlumAmber.copy(alpha = 0.18f),
                         topLeft = cellRect.topLeft,
                         size = cellRect.size,
                     )
-                    // Draw 10 mm inset door Z-frame outline + mid-rail + leaf swing
-                    val insetX = 6f
-                    val insetTop = 6f
-                    val doorRect = Rect(x1 + insetX, yTop + insetTop, x2 - insetX, yBot)
+                    val inset = min(5f, min(cellRect.width, cellRect.height) * 0.08f)
+                    val doorRect = Rect(x1 + inset, yTop + inset, x2 - inset, yBot)
                     drawRect(
                         color = AlumAmber,
                         topLeft = doorRect.topLeft,
                         size = doorRect.size,
-                        style = Stroke(width = 3.2f),
+                        style = Stroke(width = 2.8f),
                     )
-                    // Mid-rail inside door (around lock height ratio)
                     val midY = doorRect.bottom - doorRect.height * 0.43f
-                    drawLine(
-                        color = AlumAmber,
-                        start = Offset(doorRect.left, midY),
-                        end = Offset(doorRect.right, midY),
-                        strokeWidth = 3f,
-                    )
-                    // Swing indicator(s)
+                    drawLine(AlumAmber, Offset(doorRect.left, midY), Offset(doorRect.right, midY), strokeWidth = 2.5f)
                     if (wall.doorWidthMm > 900) {
                         val splitRatio = when (wall.doubleDoorStyle) {
                             DoubleDoorStyle.SYMMETRIC -> 0.5f
                             DoubleDoorStyle.ASYMMETRIC -> (900f / wall.doorWidthMm.coerceAtLeast(901)).coerceIn(0.25f, 0.85f)
                         }
                         val splitX = doorRect.left + doorRect.width * splitRatio
-                        drawLine(AlumAmber, Offset(splitX, doorRect.top), Offset(splitX, doorRect.bottom), 2.5f)
-                        drawLine(AlumAmber.copy(alpha = 0.75f), Offset(doorRect.left, doorRect.top), Offset(splitX, doorRect.center.y), 1.6f, pathEffect = swingDash)
-                        drawLine(AlumAmber.copy(alpha = 0.75f), Offset(splitX, doorRect.center.y), Offset(doorRect.left, doorRect.bottom), 1.6f, pathEffect = swingDash)
-                        drawLine(AlumAmber.copy(alpha = 0.75f), Offset(doorRect.right, doorRect.top), Offset(splitX, doorRect.center.y), 1.6f, pathEffect = swingDash)
-                        drawLine(AlumAmber.copy(alpha = 0.75f), Offset(splitX, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.6f, pathEffect = swingDash)
+                        drawLine(AlumAmber, Offset(splitX, doorRect.top), Offset(splitX, doorRect.bottom), 2.2f)
+                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.left, doorRect.top), Offset(splitX, doorRect.center.y), 1.4f, pathEffect = swingDash)
+                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(splitX, doorRect.center.y), Offset(doorRect.left, doorRect.bottom), 1.4f, pathEffect = swingDash)
+                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.right, doorRect.top), Offset(splitX, doorRect.center.y), 1.4f, pathEffect = swingDash)
+                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(splitX, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.4f, pathEffect = swingDash)
                     } else {
-                        drawLine(AlumAmber.copy(alpha = 0.75f), Offset(doorRect.right, doorRect.top), Offset(doorRect.left, doorRect.center.y), 1.8f, pathEffect = swingDash)
-                        drawLine(AlumAmber.copy(alpha = 0.75f), Offset(doorRect.left, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.8f, pathEffect = swingDash)
+                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.right, doorRect.top), Offset(doorRect.left, doorRect.center.y), 1.6f, pathEffect = swingDash)
+                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.left, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.6f, pathEffect = swingDash)
                     }
-                    if (cellRect.width > 56f && cellRect.height > 44f) {
+                    if (cellRect.width > 48f && cellRect.height > 36f) {
                         val tag = if (wall.doorWidthMm > 900) "2×DOOR" else "DOOR"
                         val dp = Paint(bayLabelPaint).apply {
-                            color = 0xFF92400E.toInt()
-                            textSize = 18f
+                            color = doorTagArgb
+                            textSize = min(16f, cellRect.width * 0.24f)
                         }
-                        drawContext.canvas.nativeCanvas.drawText(tag, cellRect.center.x, midY - 10f, dp)
+                        drawContext.canvas.nativeCanvas.drawText(tag, cellRect.center.x, midY - 8f, dp)
                     }
                 } else if (enclosed) {
                     drawRect(
-                        color = Color(0xFFDCEEF5).copy(alpha = 0.55f),
+                        color = glassFillColor,
                         topLeft = cellRect.topLeft,
                         size = cellRect.size,
                     )
@@ -227,7 +236,7 @@ fun PartitionGridCanvas(
             }
         }
 
-        // 2. Horizontal grid lines (bottom row = Kick-plate, top = L-profile, middle = T-profile)
+        // 2. Horizontal grid lines
         for (r in 0..wall.rows) {
             val y = ys[r]
             for (c in 0 until wall.columns) {
@@ -235,15 +244,15 @@ fun PartitionGridCanvas(
                 val x2 = xs[c + 1]
                 val active = wall.isHorizontalActive(r, c)
                 val color = when {
-                    !active -> Color(0x5594A3B8)
+                    !active -> Color(0x6694A3B8)
                     r == 0 -> AlumKickBlue
-                    r == wall.rows -> AlumTealDark
-                    else -> Color(0xFF0E7490)
+                    r == wall.rows -> outerFrameColor
+                    else -> innerDividerColor
                 }
                 val strokeW = when {
-                    !active -> 2.4f
-                    r == 0 || r == wall.rows -> 7.5f
-                    else -> 5.2f
+                    !active -> 2.0f
+                    r == 0 || r == wall.rows -> outerStroke
+                    else -> innerStroke
                 }
                 drawLine(
                     color = color,
@@ -256,7 +265,7 @@ fun PartitionGridCanvas(
             }
         }
 
-        // 3. Vertical grid lines (outer = L-profile, internal = T-profile)
+        // 3. Vertical grid lines
         for (c in 0..wall.columns) {
             val x = xs[c]
             for (r in 0 until wall.rows) {
@@ -265,14 +274,14 @@ fun PartitionGridCanvas(
                 val active = wall.isVerticalActive(r, c)
                 val isOuter = (c == 0 || c == wall.columns)
                 val color = when {
-                    !active -> Color(0x5594A3B8)
-                    isOuter -> AlumTealDark
-                    else -> Color(0xFF0E7490)
+                    !active -> Color(0x6694A3B8)
+                    isOuter -> outerFrameColor
+                    else -> innerDividerColor
                 }
                 val strokeW = when {
-                    !active -> 2.4f
-                    isOuter -> 7.5f
-                    else -> 5.2f
+                    !active -> 2.0f
+                    isOuter -> outerStroke
+                    else -> innerStroke
                 }
                 drawLine(
                     color = color,
@@ -285,7 +294,8 @@ fun PartitionGridCanvas(
             }
         }
 
-        // 4. Node circles (visual joints)
+        // 4. Joint node circles
+        val nodeR = if (wall.columns > 8) 3f else 4.2f
         for (r in 0..wall.rows) {
             for (c in 0..wall.columns) {
                 val up = r < wall.rows && wall.isVerticalActive(r, c)
@@ -293,22 +303,18 @@ fun PartitionGridCanvas(
                 val right = c < wall.columns && wall.isHorizontalActive(r, c)
                 val left = c > 0 && wall.isHorizontalActive(r, c - 1)
                 if (up || down || left || right) {
-                    drawCircle(
-                        color = AlumTealDark,
-                        radius = 4.5f,
-                        center = Offset(xs[c], ys[r]),
-                    )
+                    drawCircle(color = outerFrameColor, radius = nodeR, center = Offset(xs[c], ys[r]))
                 }
             }
         }
 
-        // 5. Computed bay widths underneath grid (no x1/y1 labels!)
-        val dimY = padTop + availH + 24f
+        // 5. Computed bay widths cleanly tucked below the auto-fitted grid (no x1/y1 labels!)
+        val dimY = bottomY + 20f
         for (c in 0 until wall.columns) {
-            val cx = (xs[c] + xs[c + 1]) / 2f
-            val bayW = bayWidths[c]
-            val label = if (unit == UnitSystem.METRIC) "$bayW" else formatLength(bayW, unit)
-            if (xs[c + 1] - xs[c] > 38f) {
+            val bayPx = xs[c + 1] - xs[c]
+            if (bayPx > 26f) {
+                val cx = (xs[c] + xs[c + 1]) / 2f
+                val label = if (unit == UnitSystem.METRIC) "${bayWidths[c]}" else formatLength(bayWidths[c], unit)
                 drawContext.canvas.nativeCanvas.drawText(label, cx, dimY, bayLabelPaint)
             }
         }
