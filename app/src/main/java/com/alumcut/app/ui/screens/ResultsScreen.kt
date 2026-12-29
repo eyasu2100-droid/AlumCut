@@ -1,0 +1,341 @@
+package com.alumcut.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.alumcut.app.model.AlumItem
+import com.alumcut.app.model.AlumProject
+import com.alumcut.app.model.ProjectCalculationResult
+import com.alumcut.app.model.STOCK_BAR_LENGTH_MM
+import com.alumcut.app.model.formatLength
+import com.alumcut.app.model.formatNumber
+import com.alumcut.app.ui.theme.AlumAmber
+import com.alumcut.app.ui.theme.AlumEmerald
+import com.alumcut.app.ui.theme.AlumTealDark
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ResultsScreen(
+    project: AlumProject,
+    result: ProjectCalculationResult,
+    onBack: () -> Unit,
+    onUpdateUnitPrice: (AlumItem, String) -> Unit,
+    onLoadExamplePrices: () -> Unit,
+    onClearPrices: () -> Unit,
+    onShare: () -> Unit,
+) {
+    val unit = project.unitSystem
+    val grandTotal = remember(result, project.unitPrices) {
+        AlumItem.entries.sumOf { item ->
+            val qty = result.quantities[item] ?: 0L
+            val price = project.unitPrices[item.name] ?: 0.0
+            qty * price
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Calculation Output", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${project.name} • ${result.partitionResults.size} partition${if (result.partitionResults.size == 1) "" else "s"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onShare) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share report")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // TABLE 1: Quantity & Editable Unit Price
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Table 1 — Quantity & Price",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Row {
+                                TextButton(onClick = onLoadExamplePrices, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                    Text("Example Prices", style = MaterialTheme.typography.labelSmall)
+                                }
+                                if (project.unitPrices.isNotEmpty()) {
+                                    TextButton(onClick = onClearPrices, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                        Text("Clear", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Table Header
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(AlumTealDark, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("#", style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.width(22.dp))
+                            Text("Item", style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.weight(1.35f))
+                            Text("Qty", style = MaterialTheme.typography.labelSmall, color = Color.White, textAlign = TextAlign.End, modifier = Modifier.width(56.dp))
+                            Text("Unit Price", style = MaterialTheme.typography.labelSmall, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.width(86.dp))
+                            Text("Total", style = MaterialTheme.typography.labelSmall, color = Color.White, textAlign = TextAlign.End, modifier = Modifier.width(74.dp))
+                        }
+
+                        AlumItem.entries.forEachIndexed { idx, item ->
+                            val qty = result.quantities[item] ?: 0L
+                            val savedPrice = project.unitPrices[item.name]
+                            var priceText by remember(project.id, item.name, savedPrice) {
+                                mutableStateOf(
+                                    savedPrice?.let {
+                                        if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
+                                    }.orEmpty()
+                                )
+                            }
+                            val liveUnitPrice = priceText.trim().replace(",", "").toDoubleOrNull() ?: 0.0
+                            val lineTotal = qty * liveUnitPrice
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (idx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f) else Color.Transparent)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${item.number}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(22.dp),
+                                )
+                                Column(modifier = Modifier.weight(1.35f)) {
+                                    Text(item.displayName, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(item.unitLabel + if (item.isProfile) " (${STOCK_BAR_LENGTH_MM}mm)" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(
+                                    text = formatNumber(qty.toDouble()),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(56.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                OutlinedTextField(
+                                    value = priceText,
+                                    onValueChange = { txt ->
+                                        priceText = txt
+                                        onUpdateUnitPrice(item, txt)
+                                    },
+                                    singleLine = true,
+                                    placeholder = { Text("0", style = MaterialTheme.typography.labelSmall) },
+                                    textStyle = MaterialTheme.typography.labelMedium.copy(
+                                        textAlign = TextAlign.End,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.width(80.dp),
+                                )
+                                Text(
+                                    text = formatNumber(lineTotal),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(74.dp),
+                                )
+                            }
+                            if (idx == 6) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = AlumTealDark,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Grand Total", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                Text(
+                                    text = formatNumber(grandTotal),
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontFeatureSettings = "tnum",
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = Color(0xFFFDE68A),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (result.oversizedCuts.isNotEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AlumAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, AlumAmber.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Oversized Cuts (> ${STOCK_BAR_LENGTH_MM} mm)", style = MaterialTheme.typography.titleSmall, color = AlumAmber)
+                            result.oversizedCuts.forEach { c ->
+                                Text("• ${c.profile.displayName} — ${c.label}: ${formatLength(c.lengthMm, unit)}", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TABLE 2: Cut Pieces & Leftovers per Partition Wall
+            item {
+                Text(
+                    "Table 2 — Cut Pieces & Leftovers per Partition",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            items(result.partitionResults, key = { "${it.partitionId}_${it.partitionName}" }) { pr ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(pr.partitionName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${formatLength(pr.widthMm, unit)} × ${formatLength(pr.heightMm, unit)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            "Bays: ${pr.bayWidthsMm.joinToString(" | ") { formatLength(it, unit) }}" +
+                                if (pr.doorCount > 0) " • Door HD: ${formatLength(pr.doorHeightMm, unit)}" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        HorizontalDivider()
+
+                        AlumItem.profiles.forEach { profile ->
+                            val cuts = pr.cutsByProfile[profile].orEmpty()
+                            val leftovers = pr.leftoversByProfile[profile].orEmpty()
+                            if (cuts.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(profile.displayName, style = MaterialTheme.typography.labelLarge, color = AlumTealDark)
+                                    val cutSummary = cuts.joinToString(", ") { c ->
+                                        val reuse = if (c.reusedFromPartition != null) " ↺" else ""
+                                        "B${c.barNumber}:${formatLength(c.lengthMm, unit)}$reuse"
+                                    }
+                                    Text(
+                                        "Cuts (${cuts.size}): $cutSummary",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (leftovers.isNotEmpty()) {
+                                        val loText = leftovers.joinToString(", ") { "B${it.barNumber}: ${formatLength(it.remainingMm, unit)}" }
+                                        Text(
+                                            "Leftover: $loText",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = AlumEmerald,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(18.dp)) }
+        }
+    }
+}

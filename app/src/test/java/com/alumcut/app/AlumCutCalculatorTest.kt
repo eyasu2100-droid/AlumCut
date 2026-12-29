@@ -1,0 +1,132 @@
+package com.alumcut.app
+
+import com.alumcut.app.calc.AlumCutCalculator
+import com.alumcut.app.model.AlumItem
+import com.alumcut.app.model.DoubleDoorStyle
+import com.alumcut.app.model.PartitionWall
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AlumCutCalculatorTest {
+
+    private fun workedExampleWall() = PartitionWall(
+        id = 1,
+        name = "Partition 1",
+        columns = 3,
+        rows = 2,
+        totalWidthMm = 3110,
+        rowHeightsMm = listOf(2110, 690),
+        doorWidthMm = 900,
+        doorCells = setOf("0:0"),
+    )
+
+    @Test
+    fun doorOffsetAdjustsBayWidthAndDoorHeight() {
+        val wall = workedExampleWall()
+        // 10mm offset left + right => 900 + 20 = 920mm door bay
+        // Remaining 3110 - 920 = 2190mm split equally => 1095, 1095
+        assertEquals(listOf(920, 1095, 1095), wall.computedBayWidthsMm())
+        // H = sum of rows
+        assertEquals(2800, wall.computedHeightMm)
+        // HD = row1 - 10mm top offset
+        assertEquals(2100, wall.computedDoorHeightMm())
+    }
+
+    @Test
+    fun workedExampleCalculatesExactProfilesAndAccessories() {
+        val res = AlumCutCalculator.calculateProject(1L, listOf(workedExampleWall()))
+        val q = res.quantities
+
+        assertEquals(2L, q[AlumItem.L_PROFILE])
+        assertEquals(2L, q[AlumItem.T_PROFILE])
+        assertEquals(1L, q[AlumItem.Z_PROFILE])
+        assertEquals(1L, q[AlumItem.KICK_PLATE])
+        assertEquals(1L, q[AlumItem.MID_RAIL])
+        assertEquals(3L, q[AlumItem.FERMA_90])
+        assertEquals(3L, q[AlumItem.FERMA_OVAL])
+
+        assertEquals(4L, q[AlumItem.ANGLE_CONNECTOR])
+        assertEquals(6L, q[AlumItem.T_CONNECTOR])
+        assertEquals(4L, q[AlumItem.T_CROSS])
+        assertEquals(1L, q[AlumItem.DOOR_LOCK])
+        assertEquals(3L, q[AlumItem.DOOR_HINGE])
+        assertEquals(32000L, q[AlumItem.GASKET])
+
+        // Check Horizontal T deductions: end bay -30 (920-30=890, 1095-30=1065), middle bay -20 (1095-20=1075)
+        val tCuts = res.partitionResults.first().cutsByProfile[AlumItem.T_PROFILE].orEmpty().map { it.lengthMm }
+        assertTrue(2680 in tCuts) // vertical T: 2800 - 20 - 100
+        assertTrue(890 in tCuts)  // bay 1 (end)
+        assertTrue(1075 in tCuts) // bay 2 (middle)
+        assertTrue(1065 in tCuts) // bay 3 (end)
+
+        // Check 90° ferma above door = WD - 30 = 870
+        val ferma90 = res.partitionResults.first().cutsByProfile[AlumItem.FERMA_90].orEmpty().map { it.lengthMm }
+        assertEquals(4, ferma90.count { it == 860 }) // door cells: 900 - 40
+        assertEquals(2, ferma90.count { it == 870 }) // above door: WD - 30
+
+        // Check grand total with example unit prices == 95,380
+        val grandTotal = AlumItem.entries.sumOf { (q[it] ?: 0L) * it.exampleUnitPrice }
+        assertEquals(95380.0, grandTotal, 0.01)
+    }
+
+    @Test
+    fun doubleDoorSupportsSymmetricAndAsymmetricZProfiles() {
+        val sym = workedExampleWall().copy(
+            totalWidthMm = 3600,
+            doorWidthMm = 1200,
+            doubleDoorStyle = DoubleDoorStyle.SYMMETRIC,
+        )
+        val symZ = AlumCutCalculator.generateRawCuts(sym)[AlumItem.Z_PROFILE].orEmpty().map { it.lengthMm }
+        assertEquals(2, symZ.count { it == 610 })  // WD/2 + 10
+        assertEquals(4, symZ.count { it == 2000 }) // HD - 100
+
+        val asym = sym.copy(doubleDoorStyle = DoubleDoorStyle.ASYMMETRIC)
+        val asymZ = AlumCutCalculator.generateRawCuts(asym)[AlumItem.Z_PROFILE].orEmpty().map { it.lengthMm }
+        assertEquals(1, asymZ.count { it == 910 })  // 900 + 10
+        assertEquals(1, asymZ.count { it == 310 })  // (1200 - 900) + 10
+        assertEquals(4, asymZ.count { it == 2000 }) // HD - 100
+    }
+
+    @Test
+    fun crossPartitionLeftoverPoolingReusesOffcuts() {
+        val p1 = PartitionWall(
+            id = 1, name = "P1", columns = 1, rows = 1,
+            totalWidthMm = 2000, rowHeightsMm = listOf(2000), doorWidthMm = 0,
+        )
+        val p2 = PartitionWall(
+            id = 2, name = "P2", columns = 1, rows = 1,
+            totalWidthMm = 1800, rowHeightsMm = listOf(2000), doorWidthMm = 0,
+        )
+        val combined = AlumCutCalculator.calculateProject(1L, listOf(p1, p2))
+        // Both kick-plates (2000 + 1800 = 3800 <= 5970) must fit in ONE single 5970mm bar!
+        assertEquals(1L, combined.quantities[AlumItem.KICK_PLATE])
+        val p2KickCuts = combined.partitionResults[1].cutsByProfile[AlumItem.KICK_PLATE].orEmpty()
+        assertEquals("P1", p2KickCuts.first().reusedFromPartition)
+    }
+
+    @Test
+    fun oversizedTopRailSplitsCleanlyAcrossBars() {
+        val wide = PartitionWall(
+            id = 1, name = "Wide Hall", columns = 6, rows = 2,
+            totalWidthMm = 7200, rowHeightsMm = listOf(2100, 700), doorWidthMm = 0,
+        )
+        val res = AlumCutCalculator.calculateProject(1L, listOf(wide))
+        val lCuts = res.partitionResults.first().cutsByProfile[AlumItem.L_PROFILE].orEmpty()
+        assertTrue(lCuts.any { it.label.contains("Splice 1") && it.lengthMm == 5970 })
+        assertTrue(lCuts.any { it.label.contains("Splice 2") && it.lengthMm == 1230 })
+        assertTrue(res.oversizedCuts.isEmpty())
+    }
+
+    @Test
+    fun ovalFermaCountsTopMiddleBottomRowsProperly() {
+        val threeRows = PartitionWall(
+            id = 1, name = "3-Row", columns = 2, rows = 3,
+            totalWidthMm = 2400, rowHeightsMm = listOf(1000, 1100, 700), doorWidthMm = 0,
+        )
+        val oval = AlumCutCalculator.generateRawCuts(threeRows)[AlumItem.FERMA_OVAL].orEmpty().map { it.lengthMm }
+        assertEquals(4, oval.count { it == 850 })  // bottom row: 1000 - 150
+        assertEquals(4, oval.count { it == 1080 }) // middle row: 1100 - 20
+        assertEquals(4, oval.count { it == 670 })  // top row: 700 - 30
+    }
+}
