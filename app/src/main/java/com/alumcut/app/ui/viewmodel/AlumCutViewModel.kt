@@ -188,22 +188,22 @@ class AlumCutViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Computes exact project-wide totals (pooling leftovers from earlier partitions to later ones). */
+    /** Computes exact project-wide totals strictly from saved partitions (pooling leftovers across partitions). */
     fun calculateAndOpen(onReady: (Long) -> Unit) {
         val pid = _activeProjectId.value
         if (pid <= 0L) return
         val saved = uiState.value.partitionsFor(pid).toMutableList()
         val current = _workingWall.value
-        val includeCurrent = current.totalWidthMm > 0 && current.computedHeightMm > 0
 
-        if (saved.isEmpty() && includeCurrent) {
-            saved.add(current)
-        } else if (includeCurrent && current.id > 0L) {
+        // If editing an already-saved partition, apply its latest unsaved edits without adding default drafts
+        if (current.id > 0L && current.totalWidthMm > 0 && current.computedHeightMm > 0) {
             val idx = saved.indexOfFirst { it.id == current.id }
-            if (idx >= 0) saved[idx] = current else saved.add(current)
-        } else if (includeCurrent && saved.none { it.name == current.name }) {
-            // Also include current unsaved grid in calculation preview if user taps Calculate directly
-            saved.add(current.copy(name = "${current.name} (Draft)"))
+            if (idx >= 0) saved[idx] = current
+        }
+
+        if (saved.isEmpty()) {
+            _snackbar.tryEmit("Save at least one partition wall first (tap Save & Next)")
+            return
         }
 
         _lastResult.value = AlumCutCalculator.calculateProject(pid, saved)
@@ -236,20 +236,17 @@ class AlumCutViewModel(application: Application) : AndroidViewModel(application)
         }
         sb.appendLine("GRAND TOTAL: ${formatNumber(grandTotal)}")
         sb.appendLine()
-        sb.appendLine("TABLE 2 — CUT PIECES & LEFTOVERS")
-        result.partitionResults.forEach { pr ->
-            sb.appendLine("— ${pr.partitionName} (${formatLength(pr.widthMm, unit)} × ${formatLength(pr.heightMm, unit)})")
-            AlumItem.profiles.forEach { profile ->
+        sb.appendLine("TABLE 2 — CUT LIST & LEFTOVERS BY PROFILE")
+        AlumItem.profiles.forEach { profile ->
+            sb.appendLine()
+            sb.appendLine("[${profile.displayName}]")
+            sb.appendLine("Partition | Cut list | Leftover list")
+            result.partitionResults.forEach { pr ->
                 val cuts = pr.cutsByProfile[profile].orEmpty()
-                if (cuts.isNotEmpty()) {
-                    val list = cuts.joinToString(", ") { "${it.lengthMm}" }
-                    sb.appendLine("  ${profile.displayName} cuts: $list")
-                }
                 val left = pr.leftoversByProfile[profile].orEmpty()
-                if (left.isNotEmpty()) {
-                    val lo = left.joinToString(", ") { "Bar ${it.barNumber}: ${formatLength(it.remainingMm, unit)}" }
-                    sb.appendLine("  ${profile.displayName} leftover: $lo")
-                }
+                val cutStr = if (cuts.isEmpty()) "—" else cuts.joinToString(", ") { "B${it.barNumber}:${it.lengthMm}" }
+                val loStr = if (left.isEmpty()) "—" else left.joinToString(", ") { "B${it.barNumber}:${it.remainingMm}" }
+                sb.appendLine("${pr.partitionName} | $cutStr | $loStr")
             }
         }
 

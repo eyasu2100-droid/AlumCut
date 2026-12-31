@@ -215,10 +215,10 @@ fun WorkingScreen(
                 }
             }
 
-            // Top controls row: Bays dropdown (1..15) + computed H & HD chips
+            // Line 1: Bays dropdown (1..15) next to Rows dropdown (1..6)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box {
@@ -241,16 +241,40 @@ fun WorkingScreen(
                     }
                 }
 
-                // Auto-computed H and HD chips (never typed manually)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    InfoPill("H", formatLength(wall.computedHeightMm, unit))
-                    if (wall.doorGroups().isNotEmpty()) {
-                        InfoPill("HD", formatLength(wall.computedDoorHeightMm(), unit), highlight = true)
+                Box {
+                    FilterChip(
+                        selected = true,
+                        onClick = { rowsExpanded = true },
+                        label = { Text("Rows: ${wall.rows}") },
+                        trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, contentDescription = null) },
+                    )
+                    DropdownMenu(expanded = rowsExpanded, onDismissRequest = { rowsExpanded = false }) {
+                        (1..6).forEach { count ->
+                            DropdownMenuItem(
+                                text = { Text("$count row${if (count == 1) "" else "s"}") },
+                                onClick = {
+                                    onUpdateWall { it.withGridSize(it.columns, count) }
+                                    rowsExpanded = false
+                                },
+                            )
+                        }
                     }
                 }
             }
 
-            // Main gridded working area: Left=Rows dropdown, Center=Auto-fit Canvas, Right=Row height boxes
+            // Line 2: Auto-computed H and HD pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                InfoPill("H", formatLength(wall.computedHeightMm, unit))
+                if (wall.doorGroups().isNotEmpty()) {
+                    InfoPill("HD", formatLength(wall.computedDoorHeightMm(), unit), highlight = true)
+                }
+            }
+
+            // Main gridded working area: Left=Auto-fit Canvas (full width), Right=Row height boxes
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -269,38 +293,6 @@ fun WorkingScreen(
                         .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Left side: Rows dropdown (1..6)
-                    Box(modifier = Modifier.width(60.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { rowsExpanded = true },
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text("Rows", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${wall.rows}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        DropdownMenu(expanded = rowsExpanded, onDismissRequest = { rowsExpanded = false }) {
-                            (1..6).forEach { count ->
-                                DropdownMenuItem(
-                                    text = { Text("$count row${if (count == 1) "" else "s"}") },
-                                    onClick = {
-                                        onUpdateWall { it.withGridSize(it.columns, count) }
-                                        rowsExpanded = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-
                     // Center: Auto-fitted interactive grid canvas (always fits cleanly on screen)
                     Box(
                         modifier = Modifier

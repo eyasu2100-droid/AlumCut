@@ -264,16 +264,17 @@ fun ResultsScreen(
                 }
             }
 
-            // TABLE 2: Cut Pieces & Leftovers per Partition Wall
+            // TABLE 2: One table per profile with Partition | Cut list | Leftover list
             item {
                 Text(
-                    "Table 2 — Cut Pieces & Leftovers per Partition",
+                    "Table 2 — Cut List & Leftover List by Profile",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
 
-            items(result.partitionResults, key = { "${it.partitionId}_${it.partitionName}" }) { pr ->
+            items(AlumItem.profiles, key = { it.name }) { profile ->
+                val totalBars = result.totalBarsByProfile[profile] ?: 0
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -281,54 +282,103 @@ fun ResultsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(pr.partitionName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "${formatLength(pr.widthMm, unit)} × ${formatLength(pr.heightMm, unit)}",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = profile.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "$totalBars bar${if (totalBars == 1) "" else "s"} (${STOCK_BAR_LENGTH_MM} mm)",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Text(
-                            "Bays: ${pr.bayWidthsMm.joinToString(" | ") { formatLength(it, unit) }}" +
-                                if (pr.doorCount > 0) " • Door HD: ${formatLength(pr.doorHeightMm, unit)}" else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
 
-                        HorizontalDivider()
+                        // Table Header: Partition | Cut list | Leftover list
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(AlumTealDark, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Partition",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.weight(0.95f),
+                            )
+                            Text(
+                                text = "Cut list",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.weight(1.45f),
+                            )
+                            Text(
+                                text = "Leftover list",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.weight(1.0f),
+                            )
+                        }
 
-                        AlumItem.profiles.forEach { profile ->
+                        result.partitionResults.forEachIndexed { idx, pr ->
                             val cuts = pr.cutsByProfile[profile].orEmpty()
                             val leftovers = pr.leftoversByProfile[profile].orEmpty()
-                            if (cuts.isNotEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(profile.displayName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                                    val cutSummary = cuts.joinToString(", ") { c ->
-                                        val reuse = if (c.reusedFromPartition != null) " ↺" else ""
-                                        "B${c.barNumber}:${formatLength(c.lengthMm, unit)}$reuse"
-                                    }
-                                    Text(
-                                        "Cuts (${cuts.size}): $cutSummary",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    if (leftovers.isNotEmpty()) {
-                                        val loText = leftovers.joinToString(", ") { "B${it.barNumber}: ${formatLength(it.remainingMm, unit)}" }
-                                        Text(
-                                            "Leftover: $loText",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                            color = AlumEmerald,
-                                        )
-                                    }
+                            val cutText = if (cuts.isEmpty()) {
+                                "—"
+                            } else {
+                                cuts.joinToString("\n") { c ->
+                                    val reuse = if (c.reusedFromPartition != null) " ↺" else ""
+                                    "B${c.barNumber}: ${formatLength(c.lengthMm, unit)}$reuse"
                                 }
+                            }
+                            val leftoverText = if (leftovers.isEmpty()) {
+                                "—"
+                            } else {
+                                leftovers.joinToString("\n") { "B${it.barNumber}: ${formatLength(it.remainingMm, unit)}" }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (idx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        else Color.Transparent
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = pr.partitionName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(0.95f).padding(end = 6.dp),
+                                )
+                                Text(
+                                    text = cutText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1.45f).padding(end = 6.dp),
+                                )
+                                Text(
+                                    text = leftoverText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = if (leftovers.isNotEmpty()) AlumEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.weight(1.0f),
+                                )
                             }
                         }
                     }
