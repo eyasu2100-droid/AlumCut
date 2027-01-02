@@ -339,7 +339,7 @@ fun ResultsScreen(
                                 "—"
                             } else {
                                 cuts.joinToString("\n") { c ->
-                                    val reuse = if (c.reusedFromPartition != null) " ↺" else ""
+                                    val reuse = if (c.reusedFromPartition != null) " ↺(${c.reusedFromPartition})" else ""
                                     "B${c.barNumber}: ${formatLength(c.lengthMm, unit)}$reuse"
                                 }
                             }
@@ -379,6 +379,46 @@ fun ResultsScreen(
                                     textAlign = TextAlign.End,
                                     modifier = Modifier.weight(1.0f),
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Final reusable leftovers pool summary across all partitions
+            val hasFinalLeftovers = result.finalLeftoversByProfile.values.any { it.isNotEmpty() }
+            if (hasFinalLeftovers) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, AlumEmerald.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Reusable Leftovers Remaining (Project Pool)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = AlumEmerald,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Long offcuts from earlier partitions are automatically reused first (↺) before opening new 5,970 mm bars.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            AlumItem.profiles.forEach { profile ->
+                                val poolLeft = result.finalLeftoversByProfile[profile].orEmpty()
+                                if (poolLeft.isNotEmpty()) {
+                                    Text(
+                                        text = "${profile.displayName}: ${poolLeft.joinToString(", ") { "B${it.barNumber}=${formatLength(it.remainingMm, unit)}" }}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
                         }
                     }

@@ -203,10 +203,15 @@ fun PartitionGridCanvas(
                     )
                     val midY = doorRect.bottom - doorRect.height * 0.43f
                     drawLine(AlumAmber, Offset(doorRect.left, midY), Offset(doorRect.right, midY), strokeWidth = 2.5f)
-                    if (wall.doorWidthMm > 900) {
-                        val splitRatio = when (wall.doubleDoorStyle) {
+                    val dIdx = wall.doorGroupIndexForCol(c) ?: 0
+                    val dSpec = wall.doorSpecFor(dIdx)
+                    if (dSpec.isDoubleDoor) {
+                        val splitRatio = when (dSpec.doubleDoorStyle) {
                             DoubleDoorStyle.SYMMETRIC -> 0.5f
-                            DoubleDoorStyle.ASYMMETRIC -> (900f / wall.doorWidthMm.coerceAtLeast(901)).coerceIn(0.25f, 0.85f)
+                            DoubleDoorStyle.ASYMMETRIC -> {
+                                val sum = (dSpec.resolvedLeaf1Mm + dSpec.resolvedLeaf2Mm).coerceAtLeast(1)
+                                (dSpec.resolvedLeaf1Mm.toFloat() / sum).coerceIn(0.18f, 0.85f)
+                            }
                         }
                         val splitX = doorRect.left + doorRect.width * splitRatio
                         drawLine(AlumAmber, Offset(splitX, doorRect.top), Offset(splitX, doorRect.bottom), 2.2f)
@@ -214,15 +219,23 @@ fun PartitionGridCanvas(
                         drawLine(AlumAmber.copy(alpha = 0.8f), Offset(splitX, doorRect.center.y), Offset(doorRect.left, doorRect.bottom), 1.4f, pathEffect = swingDash)
                         drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.right, doorRect.top), Offset(splitX, doorRect.center.y), 1.4f, pathEffect = swingDash)
                         drawLine(AlumAmber.copy(alpha = 0.8f), Offset(splitX, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.4f, pathEffect = swingDash)
+                        if (cellRect.width > 64f && cellRect.height > 40f && dSpec.doubleDoorStyle == DoubleDoorStyle.ASYMMETRIC) {
+                            val leafPaint = Paint(bayLabelPaint).apply {
+                                color = doorTagArgb
+                                textSize = min(13f, cellRect.width * 0.16f)
+                            }
+                            drawContext.canvas.nativeCanvas.drawText("D1", (doorRect.left + splitX) / 2f, midY + 18f, leafPaint)
+                            drawContext.canvas.nativeCanvas.drawText("D2", (splitX + doorRect.right) / 2f, midY + 18f, leafPaint)
+                        }
                     } else {
                         drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.right, doorRect.top), Offset(doorRect.left, doorRect.center.y), 1.6f, pathEffect = swingDash)
                         drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.left, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.6f, pathEffect = swingDash)
                     }
                     if (cellRect.width > 48f && cellRect.height > 36f) {
-                        val tag = if (wall.doorWidthMm > 900) "2×DOOR" else "DOOR"
+                        val tag = if (dSpec.isDoubleDoor) "2×D${dIdx + 1}" else "D${dIdx + 1}"
                         val dp = Paint(bayLabelPaint).apply {
                             color = doorTagArgb
-                            textSize = min(16f, cellRect.width * 0.24f)
+                            textSize = min(15f, cellRect.width * 0.22f)
                         }
                         drawContext.canvas.nativeCanvas.drawText(tag, cellRect.center.x, midY - 8f, dp)
                     }
@@ -308,7 +321,51 @@ fun PartitionGridCanvas(
             }
         }
 
-        // 5. Computed bay widths cleanly tucked below the auto-fitted grid (no x1/y1 labels!)
+        // 5. Saved trim cutouts (hatched outline + L × H dimension label)
+        val totalWallMmW = totalW.coerceAtLeast(1f)
+        val totalWallMmH = totalH.coerceAtLeast(1f)
+        val trimRed = Color(0xFFDC2626)
+        val trimDash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+        wall.trimCutouts.forEach { trim ->
+            val tw = (trim.lengthMm / totalWallMmW * drawW).coerceIn(10f, drawW)
+            val th = (trim.heightMm / totalWallMmH * drawH).coerceIn(10f, drawH)
+            val rect = when (trim.corner) {
+                com.alumcut.app.model.TrimCorner.TOP_LEFT -> Rect(originX, originY, originX + tw, originY + th)
+                com.alumcut.app.model.TrimCorner.TOP_RIGHT -> Rect(originX + drawW - tw, originY, originX + drawW, originY + th)
+                com.alumcut.app.model.TrimCorner.BOTTOM_LEFT -> Rect(originX, originY + drawH - th, originX + tw, originY + drawH)
+                com.alumcut.app.model.TrimCorner.BOTTOM_RIGHT -> Rect(originX + drawW - tw, originY + drawH - th, originX + drawW, originY + drawH)
+                com.alumcut.app.model.TrimCorner.INTERIOR -> {
+                    val tlx = originX + (trim.normLeft.coerceIn(0f, 0.9f) * drawW)
+                    val tly = originY + (trim.normTop.coerceIn(0f, 0.9f) * drawH)
+                    Rect(tlx, tly, (tlx + tw).coerceAtMost(originX + drawW), (tly + th).coerceAtMost(originY + drawH))
+                }
+            }
+            drawRect(color = trimRed.copy(alpha = 0.16f), topLeft = rect.topLeft, size = rect.size)
+            // Hatch lines
+            var hx = rect.left + 8f
+            while (hx < rect.right + rect.height) {
+                drawLine(
+                    color = trimRed.copy(alpha = 0.35f),
+                    start = Offset(hx.coerceAtMost(rect.right), rect.top + (hx - rect.right).coerceAtLeast(0f)),
+                    end = Offset((hx - rect.height).coerceAtLeast(rect.left), (rect.top + (hx - rect.left)).coerceAtMost(rect.bottom)),
+                    strokeWidth = 1.4f,
+                )
+                hx += 11f
+            }
+            drawRect(color = trimRed, topLeft = rect.topLeft, size = rect.size, style = Stroke(width = 2.6f, pathEffect = trimDash))
+            val tPaint = Paint(bayLabelPaint).apply {
+                color = 0xFFDC2626.toInt()
+                textSize = min(15f, (rect.width * 0.24f).coerceAtLeast(10f))
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                "${trim.lengthMm}×${trim.heightMm}",
+                rect.center.x,
+                rect.center.y + 5f,
+                tPaint,
+            )
+        }
+
+        // 6. Computed bay widths cleanly tucked below the auto-fitted grid (no x1/y1 labels!)
         val dimY = bottomY + 20f
         for (c in 0 until wall.columns) {
             val bayPx = xs[c + 1] - xs[c]

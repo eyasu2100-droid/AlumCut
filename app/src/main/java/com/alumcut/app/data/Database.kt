@@ -77,6 +77,8 @@ data class PartitionWallEntity(
     val doubleDoorStyle: String,
     val doorCellsJson: String,
     val disabledSegmentsJson: String,
+    val doorSpecsJson: String = "{}",
+    val trimCutoutsJson: String = "[]",
     val updatedAtEpochMs: Long,
 ) {
     fun toDomain() = PartitionWall(
@@ -89,8 +91,14 @@ data class PartitionWallEntity(
         rowHeightsMm = runCatching { AlumJson.decodeFromString<List<Int>>(rowHeightsJson) }.getOrDefault(listOf(2110, 690)),
         doorWidthMm = doorWidthMm,
         doubleDoorStyle = runCatching { DoubleDoorStyle.valueOf(doubleDoorStyle) }.getOrDefault(DoubleDoorStyle.SYMMETRIC),
+        doorSpecs = runCatching {
+            AlumJson.decodeFromString<Map<Int, com.alumcut.app.model.DoorSpec>>(doorSpecsJson)
+        }.getOrDefault(emptyMap()),
         doorCells = runCatching { AlumJson.decodeFromString<Set<String>>(doorCellsJson) }.getOrDefault(emptySet()),
         disabledSegments = runCatching { AlumJson.decodeFromString<Set<String>>(disabledSegmentsJson) }.getOrDefault(emptySet()),
+        trimCutouts = runCatching {
+            AlumJson.decodeFromString<List<com.alumcut.app.model.TrimCutout>>(trimCutoutsJson)
+        }.getOrDefault(emptyList()),
         updatedAtEpochMs = updatedAtEpochMs,
     )
 }
@@ -107,6 +115,8 @@ fun PartitionWall.toEntity() = PartitionWallEntity(
     doubleDoorStyle = doubleDoorStyle.name,
     doorCellsJson = AlumJson.encodeToString(doorCells),
     disabledSegmentsJson = AlumJson.encodeToString(disabledSegments),
+    doorSpecsJson = AlumJson.encodeToString(doorSpecs),
+    trimCutoutsJson = AlumJson.encodeToString(trimCutouts),
     updatedAtEpochMs = updatedAtEpochMs,
 )
 
@@ -139,7 +149,7 @@ interface PartitionDao {
 
 @Database(
     entities = [AlumProjectEntity::class, PartitionWallEntity::class],
-    version = 1,
+    version = 3,
     exportSchema = false,
 )
 abstract class AlumCutDatabase : RoomDatabase() {
@@ -147,6 +157,18 @@ abstract class AlumCutDatabase : RoomDatabase() {
     abstract fun partitionDao(): PartitionDao
 
     companion object {
+        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE partitions ADD COLUMN doorSpecsJson TEXT NOT NULL DEFAULT '{}'")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE partitions ADD COLUMN trimCutoutsJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         @Volatile
         private var instance: AlumCutDatabase? = null
 
@@ -156,7 +178,8 @@ abstract class AlumCutDatabase : RoomDatabase() {
                     context.applicationContext,
                     AlumCutDatabase::class.java,
                     "alumcut.db",
-                ).fallbackToDestructiveMigration(dropAllTables = true)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }
             }

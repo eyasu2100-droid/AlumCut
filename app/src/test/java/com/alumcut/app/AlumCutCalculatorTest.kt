@@ -129,4 +129,77 @@ class AlumCutCalculatorTest {
         assertEquals(4, oval.count { it == 1080 }) // middle row: 1100 - 20
         assertEquals(4, oval.count { it == 670 })  // top row: 700 - 30
     }
+
+    @Test
+    fun twoSeparateDoorsUseIndependentWidths() {
+        val wall = PartitionWall(
+            id = 1, name = "Two Doors", columns = 4, rows = 2,
+            totalWidthMm = 4200, rowHeightsMm = listOf(2110, 690),
+            doorCells = setOf("0:0", "0:3"),
+        ).withDoorWidth(0, 800).withDoorWidth(1, 1000)
+
+        // Door 1 bay = 820, Door 2 bay = 1020, remaining = 2360 -> 1180, 1180
+        assertEquals(listOf(820, 1180, 1180, 1020), wall.computedBayWidthsMm())
+
+        val midRails = AlumCutCalculator.generateRawCuts(wall)[AlumItem.MID_RAIL].orEmpty().map { it.lengthMm }
+        assertEquals(listOf(760, 960), midRails)
+
+        val acc = AlumCutCalculator.calculateAccessories(wall)
+        assertEquals(2L, acc[AlumItem.DOOR_LOCK])
+        assertEquals(6L, acc[AlumItem.DOOR_HINGE])
+    }
+
+    @Test
+    fun asymmetricDoubleDoorUsesCustomD1AndD2() {
+        val wall = workedExampleWall()
+            .copy(totalWidthMm = 3600)
+            .withAsymmetricLeaves(0, d1Mm = 850, d2Mm = 450)
+
+        assertEquals(1300, wall.doorSpecFor(0).widthMm)
+        assertEquals(listOf(1320, 1140, 1140), wall.computedBayWidthsMm())
+
+        val zTops = AlumCutCalculator.generateRawCuts(wall)[AlumItem.Z_PROFILE].orEmpty().map { it.lengthMm }
+        assertTrue(860 in zTops) // D1 + 10
+        assertTrue(460 in zTops) // D2 + 10
+    }
+
+    @Test
+    fun reusePrioritizesEarlierPartitionLongLeftoversAcrossProfiles() {
+        val p1 = PartitionWall(
+            id = 1, name = "Partition 1", columns = 1, rows = 1,
+            totalWidthMm = 3000, rowHeightsMm = listOf(2200), doorWidthMm = 0,
+        )
+        val p2 = PartitionWall(
+            id = 2, name = "Partition 2", columns = 1, rows = 1,
+            totalWidthMm = 2500, rowHeightsMm = listOf(2200), doorWidthMm = 0,
+        )
+        val res = AlumCutCalculator.calculateProject(1L, listOf(p1, p2))
+        // Kick-plates: 3000 + 2500 = 5500 <= 5970 -> 1 bar total!
+        assertEquals(1L, res.quantities[AlumItem.KICK_PLATE])
+        val p2Kick = res.partitionResults[1].cutsByProfile[AlumItem.KICK_PLATE].orEmpty()
+        assertEquals("Partition 1", p2Kick.first().reusedFromPartition)
+    }
+
+    @Test
+    fun trimCutoutsAdjustProfilesAndKickPlate() {
+        val base = workedExampleWall().copy(
+            trimCutouts = listOf(
+                com.alumcut.app.model.TrimCutout(
+                    id = "t1",
+                    lengthMm = 300,
+                    heightMm = 250,
+                    corner = com.alumcut.app.model.TrimCorner.BOTTOM_RIGHT,
+                ),
+            ),
+        )
+        val cuts = AlumCutCalculator.generateRawCuts(base)
+        val lLengths = cuts[AlumItem.L_PROFILE].orEmpty().map { it.lengthMm }
+        assertTrue(300 in lLengths)
+        assertTrue(250 in lLengths)
+        // Right wall jamb reduced by 250: 2800 - 100 - 250 = 2450
+        assertTrue(2450 in lLengths)
+        // Wall kick-plate reduced by bottom trim L=300: 3110 - 900 - 20 - 300 = 1890
+        val kLengths = cuts[AlumItem.KICK_PLATE].orEmpty().map { it.lengthMm }
+        assertTrue(1890 in kLengths)
+    }
 }

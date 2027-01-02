@@ -63,7 +63,12 @@ object AlumCutCalculator {
                             oversizedAll.add(chunk)
                             continue
                         }
-                        val fitBar = pool.firstOrNull { it.usedMm + chunk.lengthMm <= STOCK_BAR_LENGTH_MM }
+                        val fitBar = pool
+                            .filter { it.remainingMm >= chunk.lengthMm }
+                            .minWithOrNull(
+                                compareBy<OpenBar> { if (it.originPartition != wall.name) 0 else 1 }
+                                    .thenBy { it.remainingMm - chunk.lengthMm }
+                            )
                         if (fitBar != null) {
                             val reusedFrom = if (fitBar.originPartition != wall.name) fitBar.originPartition else null
                             fitBar.usedMm += chunk.lengthMm
@@ -169,10 +174,28 @@ object AlumCutCalculator {
         // ------------------------------------------------------------------
         // 1. L-PROFILE (Outer perimeter except bottom — no extra bend length)
         // ------------------------------------------------------------------
+        val trims = wall.trimCutouts.filter { it.lengthMm > 0 && it.heightMm > 0 }
+        val topTrimL = trims.filter {
+            it.corner == com.alumcut.app.model.TrimCorner.TOP_LEFT ||
+                it.corner == com.alumcut.app.model.TrimCorner.TOP_RIGHT
+        }.sumOf { it.lengthMm }
+        val leftTrimH = trims.filter {
+            it.corner == com.alumcut.app.model.TrimCorner.TOP_LEFT ||
+                it.corner == com.alumcut.app.model.TrimCorner.BOTTOM_LEFT
+        }.sumOf { it.heightMm }
+        val rightTrimH = trims.filter {
+            it.corner == com.alumcut.app.model.TrimCorner.TOP_RIGHT ||
+                it.corner == com.alumcut.app.model.TrimCorner.BOTTOM_RIGHT
+        }.sumOf { it.heightMm }
+        val bottomTrimL = trims.filter {
+            it.corner == com.alumcut.app.model.TrimCorner.BOTTOM_LEFT ||
+                it.corner == com.alumcut.app.model.TrimCorner.BOTTOM_RIGHT
+        }.sumOf { it.lengthMm }
+
         if (wall.disabledSegments.isEmpty()) {
-            add(AlumItem.L_PROFILE, w, "Top rail")
-            add(AlumItem.L_PROFILE, max(0, h - 100), "Left wall jamb")
-            add(AlumItem.L_PROFILE, max(0, h - 100), "Right wall jamb")
+            add(AlumItem.L_PROFILE, max(0, w - topTrimL), "Top rail")
+            add(AlumItem.L_PROFILE, max(0, h - 100 - leftTrimH), "Left wall jamb")
+            add(AlumItem.L_PROFILE, max(0, h - 100 - rightTrimH), "Right wall jamb")
         } else {
             // Shaped partition: only active perimeter segments (no bend allowance added)
             for (r in 0..rows) {
@@ -211,6 +234,18 @@ object AlumCutCalculator {
                         r++
                     }
                 }
+            }
+        }
+
+        // Add straight L-Profile border lengths around each drawn TrimCutout (no bend allowance)
+        trims.forEachIndexed { idx, trim ->
+            val tNo = idx + 1
+            if (trim.corner == com.alumcut.app.model.TrimCorner.INTERIOR) {
+                repeat(2) { add(AlumItem.L_PROFILE, trim.lengthMm, "Trim $tNo L (interior)") }
+                repeat(2) { add(AlumItem.L_PROFILE, trim.heightMm, "Trim $tNo H (interior)") }
+            } else {
+                add(AlumItem.L_PROFILE, trim.lengthMm, "Trim $tNo L (${trim.corner.label})")
+                add(AlumItem.L_PROFILE, trim.heightMm, "Trim $tNo H (${trim.corner.label})")
             }
         }
 
@@ -256,67 +291,73 @@ object AlumCutCalculator {
         // ------------------------------------------------------------------
         // 3. Z-PROFILE (Door top, left & right jambs)
         // ------------------------------------------------------------------
-        for (group in doorGroups) {
-            val isDouble = wd > 900
-            if (!isDouble) {
-                add(AlumItem.Z_PROFILE, wd + 20, "Door top Z")
-                repeat(2) { i -> add(AlumItem.Z_PROFILE, max(0, hd - 100), "Door vertical Z ${i + 1}") }
+        doorGroups.forEachIndexed { gIdx, _ ->
+            val spec = wall.doorSpecFor(gIdx)
+            val dWd = spec.widthMm
+            if (!spec.isDoubleDoor) {
+                add(AlumItem.Z_PROFILE, dWd + 20, "Door ${gIdx + 1} top Z")
+                repeat(2) { i -> add(AlumItem.Z_PROFILE, max(0, hd - 100), "Door ${gIdx + 1} vertical Z ${i + 1}") }
             } else {
-                when (wall.doubleDoorStyle) {
+                when (spec.doubleDoorStyle) {
                     DoubleDoorStyle.SYMMETRIC -> {
-                        val half = wd / 2 + 10
-                        repeat(2) { i -> add(AlumItem.Z_PROFILE, half, "Double door top Z ${i + 1} (sym)") }
+                        val half = dWd / 2 + 10
+                        repeat(2) { i -> add(AlumItem.Z_PROFILE, half, "Door ${gIdx + 1} top Z ${i + 1} (sym)") }
                     }
                     DoubleDoorStyle.ASYMMETRIC -> {
-                        add(AlumItem.Z_PROFILE, 900 + 10, "Double door main leaf Z (900)")
-                        add(AlumItem.Z_PROFILE, max(0, (wd - 900) + 10), "Double door side leaf Z")
+                        add(AlumItem.Z_PROFILE, spec.resolvedLeaf1Mm + 10, "Door ${gIdx + 1} D1 top Z")
+                        add(AlumItem.Z_PROFILE, spec.resolvedLeaf2Mm + 10, "Door ${gIdx + 1} D2 top Z")
                     }
                 }
-                repeat(4) { i -> add(AlumItem.Z_PROFILE, max(0, hd - 100), "Double door vertical Z ${i + 1}") }
+                repeat(4) { i -> add(AlumItem.Z_PROFILE, max(0, hd - 100), "Door ${gIdx + 1} vertical Z ${i + 1}") }
             }
         }
 
         // ------------------------------------------------------------------
         // 4. KICK-PLATE (Bottom rail including door)
         // ------------------------------------------------------------------
-        if (doorGroups.isNotEmpty() && wd > 0) {
-            doorGroups.forEachIndexed { idx, _ ->
-                add(AlumItem.KICK_PLATE, wd, "Door ${idx + 1} kick-plate")
+        if (doorGroups.isNotEmpty()) {
+            var totalDoorW = 0
+            doorGroups.forEachIndexed { gIdx, _ ->
+                val dWd = wall.doorSpecFor(gIdx).widthMm
+                if (dWd > 0) {
+                    add(AlumItem.KICK_PLATE, dWd, "Door ${gIdx + 1} kick-plate")
+                    totalDoorW += dWd
+                }
             }
-            val remainingWall = max(0, w - (wd * doorGroups.size) - (20 * doorGroups.size))
+            val remainingWall = max(0, w - totalDoorW - (20 * doorGroups.size) - bottomTrimL)
             add(AlumItem.KICK_PLATE, remainingWall, "Wall bottom kick-plate")
         } else {
-            add(AlumItem.KICK_PLATE, w, "Wall bottom kick-plate")
+            add(AlumItem.KICK_PLATE, max(0, w - bottomTrimL), "Wall bottom kick-plate")
         }
 
         // ------------------------------------------------------------------
         // 5. MID-RAIL (Horizontal divider inside door)
         // ------------------------------------------------------------------
-        doorGroups.forEachIndexed { idx, _ ->
-            add(AlumItem.MID_RAIL, max(0, wd - 40), "Door ${idx + 1} mid-rail")
+        doorGroups.forEachIndexed { gIdx, _ ->
+            val dWd = wall.doorSpecFor(gIdx).widthMm
+            add(AlumItem.MID_RAIL, max(0, dWd - 40), "Door ${gIdx + 1} mid-rail")
         }
 
         // ------------------------------------------------------------------
         // 6. 90° FERMA (Covers all horizontal profiles between nodes)
         //    - Interior bay: (X - 20) × 2 per cell
         //    - End bay:      (X - 30) × 2 per cell
-        //    - Door cells:   (WD - 40) × 4 pcs (2 cells in door)
-        //    - Above door:   (WD - 30) × 2 per cell (per user correction!)
+        //    - Door cells:   (WD_i - 40) × 4 pcs (2 cells in door)
+        //    - Above door:   (WD_i - 30) × 2 per cell
         // ------------------------------------------------------------------
         for (c in 0 until cols) {
             val isEndBay = (c == 0 || c == cols - 1)
-            val isDoorBay = c in doorCols
-            if (isDoorBay) {
-                // 2 cells inside the door -> 4 pieces of (WD - 40)
+            val doorGroupIdx = wall.doorGroupIndexForCol(c)
+            if (doorGroupIdx != null) {
+                val dWd = wall.doorSpecFor(doorGroupIdx).widthMm
                 repeat(4) {
-                    add(AlumItem.FERMA_90, max(0, wd - 40), "90° ferma door B${c + 1}")
+                    add(AlumItem.FERMA_90, max(0, dWd - 40), "90° ferma door ${doorGroupIdx + 1} B${c + 1}")
                 }
-                // Cells strictly above the door
                 val aboveCells = (0 until rows).count { r ->
                     !wall.hasDoorCell(r, c) && (doorRowsSet.isEmpty() || r > (doorRowsSet.maxOrNull() ?: -1)) && wall.isCellEnclosed(r, c)
                 }
                 repeat(aboveCells * 2) {
-                    add(AlumItem.FERMA_90, max(0, wd - 30), "90° ferma above door B${c + 1}")
+                    add(AlumItem.FERMA_90, max(0, dWd - 30), "90° ferma above door ${doorGroupIdx + 1} B${c + 1}")
                 }
             } else {
                 val cellCount = (0 until rows).count { r -> wall.isCellEnclosed(r, c) }
@@ -330,11 +371,6 @@ object AlumCutCalculator {
 
         // ------------------------------------------------------------------
         // 7. OVAL FERMA (Covers all vertical profiles between nodes)
-        //    - Top row:    (Y - 30) × (2 × non-door cells in row)
-        //    - Middle row: (Y - 20) × (2 × non-door cells in row)
-        //    - Bottom row: (Y - 150) × (2 × non-door cells in row)
-        //    - Door below lock (900): (900 - 150) × (2 single / 4 double)
-        //    - Door above lock:       (HD - 900 - 150) × (2 single / 4 double)
         // ------------------------------------------------------------------
         for (r in 0 until rows) {
             val nonDoorCells = (0 until cols).count { c ->
@@ -353,13 +389,14 @@ object AlumCutCalculator {
             }
         }
 
-        for (group in doorGroups) {
-            val leaves = if (wd > 900) 4 else 2
+        doorGroups.forEachIndexed { gIdx, _ ->
+            val spec = wall.doorSpecFor(gIdx)
+            val leaves = if (spec.isDoubleDoor) 4 else 2
             repeat(leaves) {
-                add(AlumItem.FERMA_OVAL, max(0, 900 - 150), "Oval ferma door below lock")
+                add(AlumItem.FERMA_OVAL, max(0, 900 - 150), "Oval ferma door ${gIdx + 1} below lock")
             }
             repeat(leaves) {
-                add(AlumItem.FERMA_OVAL, max(0, hd - 900 - 150), "Oval ferma door above lock")
+                add(AlumItem.FERMA_OVAL, max(0, hd - 900 - 150), "Oval ferma door ${gIdx + 1} above lock")
             }
         }
 
@@ -373,7 +410,7 @@ object AlumCutCalculator {
         val w = wall.totalWidthMm
         val doorGroups = wall.doorGroups()
         val numDoors = doorGroups.size
-        val wd = if (numDoors > 0) wall.doorWidthMm.coerceAtLeast(0) else 0
+        val totalDoorWidth = doorGroups.indices.sumOf { wall.doorSpecFor(it).widthMm }
 
         var topCorners = 0
         var tConnectors = 0
@@ -388,7 +425,6 @@ object AlumCutCalculator {
                 val deg = listOf(up, down, left, right).count { it }
                 if (deg < 2) continue
 
-                // Skip nodes strictly inside a multi-row door
                 val isInsideDoor = r > 0 && r < rows && c > 0 && c < cols &&
                     wall.hasDoorCell(r - 1, c - 1) && wall.hasDoorCell(r, c - 1) &&
                     wall.hasDoorCell(r - 1, c) && wall.hasDoorCell(r, c)
@@ -400,16 +436,13 @@ object AlumCutCalculator {
                 when {
                     isCorner && down && !up -> topCorners++
                     deg == 4 -> {
-                        // Interior cross node: gets BOTH a T cross AND a T connector (per spec lines 91-98)
                         tCrosses++
                         tConnectors++
                     }
                     deg == 3 && isBottom -> {
-                        // Bottom T node (except corners): T cross
                         tCrosses++
                     }
                     deg == 3 && !isBottom -> {
-                        // Top/side T node: T connector
                         tConnectors++
                     }
                 }
@@ -420,7 +453,7 @@ object AlumCutCalculator {
         val doorLocks = numDoors
         val doorHinges = numDoors * 3
 
-        val rawGasket = (h.toDouble() * cols * 2 + w.toDouble() * rows * 2 + wd.toDouble() * numDoors * 2) * 1.03
+        val rawGasket = (h.toDouble() * cols * 2 + w.toDouble() * rows * 2 + totalDoorWidth.toDouble() * 2) * 1.03
         val gasketRounded = (ceil(rawGasket / 1000.0) * 1000.0).toLong()
 
         return mapOf(

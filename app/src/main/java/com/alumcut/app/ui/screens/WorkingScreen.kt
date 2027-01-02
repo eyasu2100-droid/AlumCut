@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,9 +88,33 @@ fun WorkingScreen(
     var unitsExpanded by remember { mutableStateOf(false) }
     var baysExpanded by remember { mutableStateOf(false) }
     var rowsExpanded by remember { mutableStateOf(false) }
+    var trimMode by remember { mutableStateOf(false) }
 
     var widthText by remember(wall.id, unit) { mutableStateOf(formatEditableLength(wall.totalWidthMm, unit)) }
-    var doorWidthText by remember(wall.id, unit) { mutableStateOf(formatEditableLength(wall.doorWidthMm, unit)) }
+    val door0Width = wall.doorSpecFor(0).widthMm
+    var doorWidthText by remember(wall.id, unit, door0Width) { mutableStateOf(formatEditableLength(door0Width, unit)) }
+
+    if (trimMode) {
+        com.alumcut.app.ui.components.TrimFocusOverlay(
+            wall = wall,
+            unit = unit,
+            onAddTrim = { trim ->
+                onUpdateWall { w -> w.copy(trimCutouts = w.trimCutouts + trim) }
+            },
+            onUpdateTrim = { updated ->
+                onUpdateWall { w ->
+                    w.copy(trimCutouts = w.trimCutouts.map { if (it.id == updated.id) updated else it })
+                }
+            },
+            onDeleteTrim = { trimId ->
+                onUpdateWall { w ->
+                    w.copy(trimCutouts = w.trimCutouts.filterNot { it.id == trimId })
+                }
+            },
+            onExitTrimMode = { trimMode = false },
+        )
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -110,6 +135,14 @@ fun WorkingScreen(
                     }
                 },
                 actions = {
+                    // Trim icon (tap to enter full-screen Trim Focus Mode)
+                    IconButton(onClick = { trimMode = true }) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Rounded.ContentCut,
+                            contentDescription = "Trim partition",
+                            tint = if (wall.trimCutouts.isNotEmpty()) AlumAmber else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                     Box {
                         OutlinedButton(
                             onClick = { unitsExpanded = true },
@@ -373,11 +406,43 @@ fun WorkingScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            // Bottom input boxes: W and Door Width (WD)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            // Bottom input boxes: W and Door Width(s)
+            val unitSuffix = if (unit == UnitSystem.METRIC) "mm" else "ft"
+            val doorGroups = wall.doorGroups()
+
+            if (doorGroups.size <= 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = widthText,
+                        onValueChange = { txt ->
+                            widthText = txt
+                            parseLengthToMm(txt, unit)?.let { mm ->
+                                onUpdateWall { it.copy(totalWidthMm = mm) }
+                            }
+                        },
+                        label = { Text("W ($unitSuffix)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = doorWidthText,
+                        onValueChange = { txt ->
+                            doorWidthText = txt
+                            parseLengthToMm(txt, unit)?.let { mm ->
+                                onUpdateWall { it.withDoorWidth(0, mm) }
+                            }
+                        },
+                        label = { Text("Door width ($unitSuffix)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
                 OutlinedTextField(
                     value = widthText,
                     onValueChange = { txt ->
@@ -386,55 +451,127 @@ fun WorkingScreen(
                             onUpdateWall { it.copy(totalWidthMm = mm) }
                         }
                     },
-                    label = { Text("W (${if (unit == UnitSystem.METRIC) "mm" else "ft"})") },
+                    label = { Text("W ($unitSuffix)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = doorWidthText,
-                    onValueChange = { txt ->
-                        doorWidthText = txt
-                        parseLengthToMm(txt, unit)?.let { mm ->
-                            onUpdateWall { it.copy(doorWidthMm = mm) }
+                // Separate Door width box for each door opening
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    doorGroups.forEachIndexed { gIdx, _ ->
+                        val spec = wall.doorSpecFor(gIdx)
+                        var dText by remember(wall.id, gIdx, unit, spec.widthMm) {
+                            mutableStateOf(formatEditableLength(spec.widthMm, unit))
                         }
-                    },
-                    label = { Text("Door width (${if (unit == UnitSystem.METRIC) "mm" else "ft"})") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                )
+                        OutlinedTextField(
+                            value = dText,
+                            onValueChange = { txt ->
+                                dText = txt
+                                parseLengthToMm(txt, unit)?.let { mm ->
+                                    onUpdateWall { it.withDoorWidth(gIdx, mm) }
+                                }
+                            },
+                            label = { Text("Door ${gIdx + 1} width ($unitSuffix)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
 
-            // Double door style toggle when WD > 900 mm
-            if (wall.doorGroups().isNotEmpty() && wall.doorWidthMm > 900) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AlumAmber.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, AlumAmber.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+            // Double door controls (with editable D1 and D2 boxes when Asymmetric)
+            doorGroups.forEachIndexed { gIdx, _ ->
+                val spec = wall.doorSpecFor(gIdx)
+                if (spec.isDoubleDoor) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AlumAmber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, AlumAmber.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Double Door Detected (WD > 900 mm)", style = MaterialTheme.typography.labelLarge, color = AlumAmber)
-                            Text(
-                                if (wall.doubleDoorStyle == DoubleDoorStyle.SYMMETRIC) {
-                                    "Symmetric: 2 leaves of ${wall.doorWidthMm / 2} mm"
-                                } else {
-                                    "Asymmetric: 900 mm + ${wall.doorWidthMm - 900} mm leaves"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (doorGroups.size > 1) "Double Door ${gIdx + 1} (${formatLength(spec.widthMm, unit)})"
+                                        else "Double Door (${formatLength(spec.widthMm, unit)})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = AlumAmber,
+                                    )
+                                    Text(
+                                        if (spec.doubleDoorStyle == DoubleDoorStyle.SYMMETRIC) {
+                                            "Symmetric: 2 leaves of ${formatLength(spec.widthMm / 2, unit)}"
+                                        } else {
+                                            "Asymmetric: D1 (${formatLength(spec.resolvedLeaf1Mm, unit)}) + D2 (${formatLength(spec.resolvedLeaf2Mm, unit)})"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                FilterChip(
+                                    selected = true,
+                                    onClick = {
+                                        val next = if (spec.doubleDoorStyle == DoubleDoorStyle.SYMMETRIC) {
+                                            DoubleDoorStyle.ASYMMETRIC
+                                        } else {
+                                            DoubleDoorStyle.SYMMETRIC
+                                        }
+                                        onUpdateWall { it.withDoorStyle(gIdx, next) }
+                                    },
+                                    label = { Text(spec.doubleDoorStyle.shortLabel) },
+                                )
+                            }
+
+                            if (spec.doubleDoorStyle == DoubleDoorStyle.ASYMMETRIC) {
+                                var d1Text by remember(wall.id, gIdx, unit, spec.resolvedLeaf1Mm) {
+                                    mutableStateOf(formatEditableLength(spec.resolvedLeaf1Mm, unit))
+                                }
+                                var d2Text by remember(wall.id, gIdx, unit, spec.resolvedLeaf2Mm) {
+                                    mutableStateOf(formatEditableLength(spec.resolvedLeaf2Mm, unit))
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = d1Text,
+                                        onValueChange = { txt ->
+                                            d1Text = txt
+                                            parseLengthToMm(txt, unit)?.let { d1Mm ->
+                                                onUpdateWall { it.withAsymmetricLeaves(gIdx, d1Mm, spec.resolvedLeaf2Mm) }
+                                            }
+                                        },
+                                        label = { Text("D1 ($unitSuffix)") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedTextField(
+                                        value = d2Text,
+                                        onValueChange = { txt ->
+                                            d2Text = txt
+                                            parseLengthToMm(txt, unit)?.let { d2Mm ->
+                                                onUpdateWall { it.withAsymmetricLeaves(gIdx, spec.resolvedLeaf1Mm, d2Mm) }
+                                            }
+                                        },
+                                        label = { Text("D2 ($unitSuffix)") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
                         }
-                        FilterChip(
-                            selected = true,
-                            onClick = onToggleDoubleDoorStyle,
-                            label = { Text(wall.doubleDoorStyle.shortLabel) },
-                        )
                     }
                 }
             }

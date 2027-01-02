@@ -16,7 +16,29 @@ enum class UnitSystem(val label: String, val shortLabel: String) {
 @Serializable
 enum class DoubleDoorStyle(val label: String, val shortLabel: String) {
     SYMMETRIC("Symmetric (WD/2 + 10)", "Sym"),
-    ASYMMETRIC("Asymmetric (900 + rest)", "Asym"),
+    ASYMMETRIC("Asymmetric (D1 + D2)", "Asym"),
+}
+
+@Serializable
+data class DoorSpec(
+    val widthMm: Int = 900,
+    val doubleDoorStyle: DoubleDoorStyle = DoubleDoorStyle.SYMMETRIC,
+    val leaf1Mm: Int = 900,
+    val leaf2Mm: Int = 0,
+) {
+    val isDoubleDoor: Boolean get() = widthMm > 900
+    val resolvedLeaf1Mm: Int
+        get() = when {
+            !isDoubleDoor -> widthMm
+            doubleDoorStyle == DoubleDoorStyle.SYMMETRIC -> widthMm / 2
+            else -> leaf1Mm.coerceIn(1, widthMm)
+        }
+    val resolvedLeaf2Mm: Int
+        get() = when {
+            !isDoubleDoor -> 0
+            doubleDoorStyle == DoubleDoorStyle.SYMMETRIC -> widthMm - (widthMm / 2)
+            else -> if (leaf2Mm > 0) leaf2Mm else (widthMm - resolvedLeaf1Mm).coerceAtLeast(0)
+        }
 }
 
 @Serializable
@@ -48,6 +70,29 @@ enum class AlumItem(
 }
 
 @Serializable
+enum class TrimCorner(val label: String) {
+    TOP_LEFT("Top-Left"),
+    TOP_RIGHT("Top-Right"),
+    BOTTOM_LEFT("Bottom-Left"),
+    BOTTOM_RIGHT("Bottom-Right"),
+    INTERIOR("Inside"),
+}
+
+@Serializable
+data class TrimCutout(
+    val id: String,
+    /** Horizontal length (width) of trimmed area in mm. */
+    val lengthMm: Int,
+    /** Vertical height of trimmed area in mm. */
+    val heightMm: Int,
+    /** Normalized left X (0f..1f) of the trimmed box within the wall bounds (used for INTERIOR placement). */
+    val normLeft: Float = 0f,
+    /** Normalized top Y (0f..1f) of the trimmed box within the wall bounds (used for INTERIOR placement). */
+    val normTop: Float = 0f,
+    val corner: TrimCorner = TrimCorner.TOP_RIGHT,
+)
+
+@Serializable
 data class PartitionWall(
     val id: Long = 0,
     val projectId: Long = 0,
@@ -57,12 +102,17 @@ data class PartitionWall(
     val totalWidthMm: Int = 3110,
     /** Bottom-to-top row heights in mm. Size matches [rows]. */
     val rowHeightsMm: List<Int> = listOf(2110, 690),
+    /** Primary door width (kept for backward compatibility with Door 1). */
     val doorWidthMm: Int = 900,
     val doubleDoorStyle: DoubleDoorStyle = DoubleDoorStyle.SYMMETRIC,
+    /** Per-door-group specs keyed by 0-based door group index. */
+    val doorSpecs: Map<Int, DoorSpec> = emptyMap(),
     /** Keys formatted as "r:c" where r=0 is bottom row. */
     val doorCells: Set<String> = emptySet(),
     /** De-highlighted grid line segments formatted as "H:r:c" or "V:r:c". */
     val disabledSegments: Set<String> = emptySet(),
+    /** Drawn trim cutouts (corner notches or interior cutouts) with exact L × H dimensions. */
+    val trimCutouts: List<TrimCutout> = emptyList(),
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
 ) {
     val computedHeightMm: Int
@@ -109,6 +159,74 @@ data class PartitionWall(
         return groups
     }
 
+    fun doorGroupIndexForCol(col: Int): Int? {
+        val groups = doorGroups()
+        val idx = groups.indexOfFirst { col in it }
+        return if (idx >= 0) idx else null
+    }
+
+    fun doorSpecFor(groupIndex: Int): DoorSpec {
+        doorSpecs[groupIndex]?.let { return it }
+        val baseW = doorWidthMm.coerceAtLeast(0)
+        val defaultL1 = if (baseW > 900) 900 else baseW
+        val defaultL2 = if (baseW > 900) (baseW - 900).coerceAtLeast(0) else 0
+        return DoorSpec(
+            widthMm = baseW,
+            doubleDoorStyle = doubleDoorStyle,
+            leaf1Mm = defaultL1,
+            leaf2Mm = defaultL2,
+        )
+    }
+
+    fun withDoorWidth(groupIndex: Int, newWidthMm: Int): PartitionWall {
+        val cleanW = newWidthMm.coerceAtLeast(0)
+        val existing = doorSpecFor(groupIndex)
+        val nextL1 = if (cleanW > 900) {
+            if (existing.leaf1Mm in 1 until cleanW) existing.leaf1Mm else 900
+        } else cleanW
+        val nextL2 = if (cleanW > 900) (cleanW - nextL1).coerceAtLeast(0) else 0
+        val updatedSpec = existing.copy(widthMm = cleanW, leaf1Mm = nextL1, leaf2Mm = nextL2)
+        val nextMap = doorSpecs.toMutableMap().apply { put(groupIndex, updatedSpec) }
+        return copy(
+            doorWidthMm = if (groupIndex == 0) cleanW else doorWidthMm,
+            doorSpecs = nextMap,
+        )
+    }
+
+    fun withDoorStyle(groupIndex: Int, style: DoubleDoorStyle): PartitionWall {
+        val existing = doorSpecFor(groupIndex)
+        val l1 = if (style == DoubleDoorStyle.ASYMMETRIC && existing.isDoubleDoor) {
+            if (existing.leaf1Mm in 1 until existing.widthMm) existing.leaf1Mm else 900
+        } else existing.leaf1Mm
+        val l2 = if (style == DoubleDoorStyle.ASYMMETRIC && existing.isDoubleDoor) {
+            (existing.widthMm - l1).coerceAtLeast(0)
+        } else existing.leaf2Mm
+        val updatedSpec = existing.copy(doubleDoorStyle = style, leaf1Mm = l1, leaf2Mm = l2)
+        val nextMap = doorSpecs.toMutableMap().apply { put(groupIndex, updatedSpec) }
+        return copy(
+            doubleDoorStyle = if (groupIndex == 0) style else doubleDoorStyle,
+            doorSpecs = nextMap,
+        )
+    }
+
+    fun withAsymmetricLeaves(groupIndex: Int, d1Mm: Int, d2Mm: Int): PartitionWall {
+        val cleanD1 = d1Mm.coerceAtLeast(0)
+        val cleanD2 = d2Mm.coerceAtLeast(0)
+        val sumW = cleanD1 + cleanD2
+        val updatedSpec = doorSpecFor(groupIndex).copy(
+            widthMm = sumW,
+            doubleDoorStyle = DoubleDoorStyle.ASYMMETRIC,
+            leaf1Mm = cleanD1,
+            leaf2Mm = cleanD2,
+        )
+        val nextMap = doorSpecs.toMutableMap().apply { put(groupIndex, updatedSpec) }
+        return copy(
+            doorWidthMm = if (groupIndex == 0) sumW else doorWidthMm,
+            doubleDoorStyle = if (groupIndex == 0) DoubleDoorStyle.ASYMMETRIC else doubleDoorStyle,
+            doorSpecs = nextMap,
+        )
+    }
+
     /** Door height = sum of heights of marked door rows minus 10 mm top offset. */
     fun computedDoorHeightMm(): Int {
         val dr = doorRows()
@@ -119,25 +237,28 @@ data class PartitionWall(
 
     /**
      * Bay widths in mm summing to [totalWidthMm].
-     * Each door bay is adjusted to WD + 20 mm (10 mm offset left & right),
+     * Each door bay is adjusted to WD_i + 20 mm (10 mm offset left & right),
      * and remaining bays divide the leftover width equally.
      */
     fun computedBayWidthsMm(): List<Int> {
         val cols = columns.coerceIn(1, 15)
         val w = totalWidthMm.coerceAtLeast(cols * 100)
         val groups = doorGroups()
-        if (groups.isEmpty() || doorWidthMm <= 0) {
+        if (groups.isEmpty()) {
             return splitEqually(w, cols)
         }
 
         val result = MutableList(cols) { 0 }
         val doorColSet = mutableSetOf<Int>()
-        for (group in groups) {
-            val bayWidthForDoor = doorWidthMm + 20 // 10 mm left + 10 mm right offset
-            val perCol = splitEqually(bayWidthForDoor, group.size)
-            group.forEachIndexed { idx, col ->
-                result[col] = perCol[idx]
-                doorColSet.add(col)
+        groups.forEachIndexed { gIdx, group ->
+            val wd = doorSpecFor(gIdx).widthMm
+            if (wd > 0) {
+                val bayWidthForDoor = wd + 20 // 10 mm left + 10 mm right offset
+                val perCol = splitEqually(bayWidthForDoor, group.size)
+                group.forEachIndexed { idx, col ->
+                    result[col] = perCol[idx]
+                    doorColSet.add(col)
+                }
             }
         }
 
@@ -269,7 +390,7 @@ fun parseLengthToMm(input: String, unit: UnitSystem): Int? {
     if (num < 0) return null
     return when (unit) {
         UnitSystem.METRIC -> num.roundToInt()
-        UnitSystem.FPS -> (num * 304.8).roundToInt() // decimal feet when entering FPS
+        UnitSystem.FPS -> (num * 304.8).roundToInt()
     }
 }
 

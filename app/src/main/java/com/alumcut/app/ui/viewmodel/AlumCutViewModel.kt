@@ -244,7 +244,10 @@ class AlumCutViewModel(application: Application) : AndroidViewModel(application)
             result.partitionResults.forEach { pr ->
                 val cuts = pr.cutsByProfile[profile].orEmpty()
                 val left = pr.leftoversByProfile[profile].orEmpty()
-                val cutStr = if (cuts.isEmpty()) "—" else cuts.joinToString(", ") { "B${it.barNumber}:${it.lengthMm}" }
+                val cutStr = if (cuts.isEmpty()) "—" else cuts.joinToString(", ") {
+                    val reuse = if (it.reusedFromPartition != null) "(from ${it.reusedFromPartition})" else ""
+                    "B${it.barNumber}:${it.lengthMm}$reuse"
+                }
                 val loStr = if (left.isEmpty()) "—" else left.joinToString(", ") { "B${it.barNumber}:${it.remainingMm}" }
                 sb.appendLine("${pr.partitionName} | $cutStr | $loStr")
             }
