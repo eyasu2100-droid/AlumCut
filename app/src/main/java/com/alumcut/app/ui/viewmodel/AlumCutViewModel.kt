@@ -221,9 +221,9 @@ class AlumCutViewModel(application: Application) : AndroidViewModel(application)
         val ctx = getApplication<Application>()
         val unit = project.unitSystem
         val sb = StringBuilder()
-        sb.appendLine("ALUMCUT — LTZ PARTITION SCHEDULE")
+        sb.appendLine("ALUMCUT-LTZ — LTZ PARTITION SCHEDULE")
         sb.appendLine("Project: ${project.name}")
-        sb.appendLine("Units: ${unit.label} | Stock bar: ${formatLength(5970, unit)}")
+        sb.appendLine("Units: ${unit.label} | Stock bar: ${formatLength(5970, unit)} | Glass panel: 1830 × 3300 mm")
         sb.appendLine()
         sb.appendLine("TABLE 1 — QUANTITY & PRICE")
         var grandTotal = 0.0
@@ -253,21 +253,34 @@ class AlumCutViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        sb.appendLine()
+        sb.appendLine("TABLE 3 — GLASS CUT LIST (1830 × 3300 mm)")
+        sb.appendLine("Partition | Glass Cut List")
+        result.glassResult.cutsByPartition.forEach { (partName, cuts) ->
+            val listStr = if (cuts.isEmpty()) "—" else cuts.joinToString(", ") { g ->
+                val pTag = if (g.oversized) "OVERSIZED" else "P${g.panelNumber}"
+                "$pTag (${g.label}): ${g.widthMm}×${g.heightMm}mm"
+            }
+            sb.appendLine("$partName | $listStr")
+        }
+        sb.appendLine("Panels needed: ${result.glassResult.totalPanels}")
+        sb.appendLine("Glass wastage: ${String.format(java.util.Locale.US, "%.1f%%", result.glassResult.wastePercent)}")
+
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
                 val dir = File(ctx.cacheDir, "reports").apply { mkdirs() }
                 val safe = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")
-                File(dir, "AlumCut_${safe}.txt").apply { writeText(sb.toString()) }
+                File(dir, "AlumCut-LTZ_${safe}.txt").apply { writeText(sb.toString()) }
             }
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "AlumCut — ${project.name}")
+                putExtra(Intent.EXTRA_SUBJECT, "AlumCut-LTZ — ${project.name}")
                 putExtra(Intent.EXTRA_TEXT, sb.toString())
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val chooser = Intent.createChooser(intent, "Share AlumCut Schedule").apply {
+            val chooser = Intent.createChooser(intent, "Share AlumCut-LTZ Schedule").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             val launched = runCatching { ctx.startActivity(chooser) }.isSuccess

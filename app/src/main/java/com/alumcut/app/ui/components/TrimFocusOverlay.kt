@@ -1,5 +1,6 @@
 package com.alumcut.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,16 +83,19 @@ fun TrimFocusOverlay(
     val totalH = wall.computedHeightMm.coerceAtLeast(100).toFloat()
     val unitSuffix = if (unit == UnitSystem.METRIC) "mm" else "ft"
 
+    BackHandler(onBack = onExitTrimMode)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .systemBarsPadding(),
     ) {
         // Clear full-screen partition wall drawing area with direct drag-to-trim gesture
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 74.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 66.dp, bottom = 20.dp),
         ) {
             val boxW = with(density) { maxWidth.toPx() }
             val boxH = with(density) { maxHeight.toPx() }
@@ -148,7 +153,7 @@ fun TrimFocusOverlay(
                                     val rw = rPx - lPx
                                     val rh = bPx - tPx
                                     if (rw >= 18f && rh >= 18f) {
-                                        val snapMargin = 26f
+                                        val snapMargin = with(density) { 16.dp.toPx() }
                                         val nearL = (lPx - originX) < snapMargin
                                         val nearR = (originX + drawW - rPx) < snapMargin
                                         val nearT = (tPx - originY) < snapMargin
@@ -213,6 +218,10 @@ fun TrimFocusOverlay(
                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
             )
 
+            val cardWidthPx = with(density) { 200.dp.toPx() }
+            val cardHeightPx = with(density) { 98.dp.toPx() }
+            val gapPx = with(density) { 8.dp.toPx() }
+
             wall.trimCutouts.forEach { trim ->
                 val tw = (trim.lengthMm / totalW * drawW).coerceIn(10f, drawW)
                 val th = (trim.heightMm / totalH * drawH).coerceIn(10f, drawH)
@@ -222,13 +231,11 @@ fun TrimFocusOverlay(
                     TrimCorner.INTERIOR -> originX + trim.normLeft * drawW + tw * 0.5f
                 }
                 val anchorY = when (trim.corner) {
-                    TrimCorner.TOP_LEFT, TrimCorner.TOP_RIGHT -> originY + th + 10f
-                    TrimCorner.BOTTOM_LEFT, TrimCorner.BOTTOM_RIGHT -> originY + drawH - th - 110f
-                    TrimCorner.INTERIOR -> originY + trim.normTop * drawH + th + 10f
+                    TrimCorner.TOP_LEFT, TrimCorner.TOP_RIGHT -> originY + th + gapPx
+                    TrimCorner.BOTTOM_LEFT, TrimCorner.BOTTOM_RIGHT -> originY + drawH - th - cardHeightPx - gapPx
+                    TrimCorner.INTERIOR -> originY + trim.normTop * drawH + th + gapPx
                 }
 
-                val cardWidthPx = with(density) { 196.dp.toPx() }
-                val cardHeightPx = with(density) { 86.dp.toPx() }
                 val clampedX = (anchorX - cardWidthPx / 2f).coerceIn(4f, (boxW - cardWidthPx - 4f).coerceAtLeast(4f))
                 val clampedY = anchorY.coerceIn(4f, (boxH - cardHeightPx - 4f).coerceAtLeast(4f))
 
@@ -245,7 +252,7 @@ fun TrimFocusOverlay(
                     border = BorderStroke(1.5.dp, Color(0xFFDC2626)),
                     shadowElevation = 6.dp,
                     modifier = Modifier
-                        .width(196.dp)
+                        .width(200.dp)
                         .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) },
                 ) {
                     Column(
@@ -255,7 +262,7 @@ fun TrimFocusOverlay(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                         ) {
                             Text(
                                 text = trim.corner.label,

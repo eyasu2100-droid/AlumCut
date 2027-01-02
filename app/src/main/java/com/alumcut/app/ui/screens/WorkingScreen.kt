@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alumcut.app.model.AlumProject
+import com.alumcut.app.model.DoorSpec
 import com.alumcut.app.model.DoubleDoorStyle
 import com.alumcut.app.model.PartitionWall
 import com.alumcut.app.model.UnitSystem
@@ -307,7 +308,20 @@ fun WorkingScreen(
                 }
             }
 
-            // Main gridded working area: Left=Auto-fit Canvas (full width), Right=Row height boxes
+            val unitSuffix = if (unit == UnitSystem.METRIC) "mm" else "ft"
+            val rowFieldColors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                unfocusedLabelColor = MaterialTheme.colorScheme.primary,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                cursorColor = MaterialTheme.colorScheme.primary,
+            )
+
+            // Main gridded working area: Auto-fit Canvas + Right R1/R2 boxes + Bottom inside W box
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -319,83 +333,110 @@ fun WorkingScreen(
                     wall.rows == 4 -> 360.dp
                     else -> 310.dp
                 }
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(gridHeight)
                         .padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // Center: Auto-fitted interactive grid canvas (always fits cleanly on screen)
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .padding(horizontal = 2.dp),
+                            .fillMaxWidth()
+                            .height(gridHeight),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PartitionGridCanvas(
-                            wall = wall,
-                            unit = unit,
-                            onToggleHorizontal = onToggleHorizontal,
-                            onToggleVertical = onToggleVertical,
-                            onDoubleTapCell = onDoubleTapCell,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-
-                    // Right side: Editable row height input box per row (TOP row -> BOTTOM row)
-                    Column(
-                        modifier = Modifier
-                            .width(80.dp)
-                            .fillMaxHeight()
-                            .padding(start = 2.dp, top = 8.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.SpaceEvenly,
-                    ) {
-                        val rowFieldColors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            focusedLabelColor = MaterialTheme.colorScheme.primary,
-                            unfocusedLabelColor = MaterialTheme.colorScheme.primary,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                            cursorColor = MaterialTheme.colorScheme.primary,
-                        )
-                        for (r in (wall.rows - 1) downTo 0) {
-                            val currentVal = wall.rowHeightsMm.getOrElse(r) { 690 }
-                            var rowText by remember(wall.id, wall.rows, r, unit, currentVal) {
-                                mutableStateOf(formatEditableLength(currentVal, unit))
-                            }
-                            OutlinedTextField(
-                                value = rowText,
-                                onValueChange = { txt ->
-                                    rowText = txt
-                                    parseLengthToMm(txt, unit)?.let { mm ->
-                                        onUpdateWall { w ->
-                                            val list = w.rowHeightsMm.toMutableList()
-                                            while (list.size < w.rows) list.add(690)
-                                            list[r] = mm
-                                            w.copy(rowHeightsMm = list)
-                                        }
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        "R${r + 1}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    )
-                                },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.labelMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                colors = rowFieldColors,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth(),
+                        // Center: Auto-fitted interactive grid canvas (always fits cleanly on screen)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(horizontal = 2.dp),
+                        ) {
+                            PartitionGridCanvas(
+                                wall = wall,
+                                unit = unit,
+                                onToggleHorizontal = onToggleHorizontal,
+                                onToggleVertical = onToggleVertical,
+                                onDoubleTapCell = onDoubleTapCell,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
+
+                        // Right side: Editable row height input box per row (TOP row -> BOTTOM row)
+                        Column(
+                            modifier = Modifier
+                                .width(80.dp)
+                                .fillMaxHeight()
+                                .padding(start = 2.dp, top = 8.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            for (r in (wall.rows - 1) downTo 0) {
+                                val currentVal = wall.rowHeightsMm.getOrElse(r) { 690 }
+                                var rowText by remember(wall.id, wall.rows, r, unit, currentVal) {
+                                    mutableStateOf(formatEditableLength(currentVal, unit))
+                                }
+                                OutlinedTextField(
+                                    value = rowText,
+                                    onValueChange = { txt ->
+                                        rowText = txt
+                                        parseLengthToMm(txt, unit)?.let { mm ->
+                                            onUpdateWall { w ->
+                                                val list = w.rowHeightsMm.toMutableList()
+                                                while (list.size < w.rows) list.add(690)
+                                                list[r] = mm
+                                                w.copy(rowHeightsMm = list)
+                                            }
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            "R${r + 1}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        )
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.labelMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    colors = rowFieldColors,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+
+                    // Bottom inside diagram: Editable W (total width) box matching R1/R2 style
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 82.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        OutlinedTextField(
+                            value = widthText,
+                            onValueChange = { txt ->
+                                widthText = txt
+                                parseLengthToMm(txt, unit)?.let { mm ->
+                                    onUpdateWall { it.copy(totalWidthMm = mm) }
+                                }
+                            },
+                            label = {
+                                Text(
+                                    "W ($unitSuffix)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                )
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.labelMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            colors = rowFieldColors,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.width(136.dp),
+                        )
                     }
                 }
             }
@@ -406,28 +447,12 @@ fun WorkingScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            // Bottom input boxes: W and Door Width(s)
-            val unitSuffix = if (unit == UnitSystem.METRIC) "mm" else "ft"
+            // Door Width(s) and D1 / D2 boxes placed directly under each door width box
             val doorGroups = wall.doorGroups()
 
             if (doorGroups.size <= 1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedTextField(
-                        value = widthText,
-                        onValueChange = { txt ->
-                            widthText = txt
-                            parseLengthToMm(txt, unit)?.let { mm ->
-                                onUpdateWall { it.copy(totalWidthMm = mm) }
-                            }
-                        },
-                        label = { Text("W ($unitSuffix)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
+                val spec = wall.doorSpecFor(0)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = doorWidthText,
                         onValueChange = { txt ->
@@ -439,137 +464,60 @@ fun WorkingScreen(
                         label = { Text("Door width ($unitSuffix)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                    if (spec.isDoubleDoor) {
+                        DoubleDoorControlCard(
+                            title = "Double Door (${formatLength(spec.widthMm, unit)})",
+                            spec = spec,
+                            unit = unit,
+                            unitSuffix = unitSuffix,
+                            wallId = wall.id,
+                            groupIndex = 0,
+                            onUpdateWall = onUpdateWall,
+                        )
+                    }
                 }
             } else {
-                OutlinedTextField(
-                    value = widthText,
-                    onValueChange = { txt ->
-                        widthText = txt
-                        parseLengthToMm(txt, unit)?.let { mm ->
-                            onUpdateWall { it.copy(totalWidthMm = mm) }
-                        }
-                    },
-                    label = { Text("W ($unitSuffix)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                // Separate Door width box for each door opening
+                // Separate Door width box for each opening, with D1 and D2 nested directly under its door width box
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
                     doorGroups.forEachIndexed { gIdx, _ ->
                         val spec = wall.doorSpecFor(gIdx)
                         var dText by remember(wall.id, gIdx, unit, spec.widthMm) {
                             mutableStateOf(formatEditableLength(spec.widthMm, unit))
                         }
-                        OutlinedTextField(
-                            value = dText,
-                            onValueChange = { txt ->
-                                dText = txt
-                                parseLengthToMm(txt, unit)?.let { mm ->
-                                    onUpdateWall { it.withDoorWidth(gIdx, mm) }
-                                }
-                            },
-                            label = { Text("Door ${gIdx + 1} width ($unitSuffix)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // Double door controls (with editable D1 and D2 boxes when Asymmetric)
-            doorGroups.forEachIndexed { gIdx, _ ->
-                val spec = wall.doorSpecFor(gIdx)
-                if (spec.isDoubleDoor) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = AlumAmber.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, AlumAmber.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
+                            OutlinedTextField(
+                                value = dText,
+                                onValueChange = { txt ->
+                                    dText = txt
+                                    parseLengthToMm(txt, unit)?.let { mm ->
+                                        onUpdateWall { it.withDoorWidth(gIdx, mm) }
+                                    }
+                                },
+                                label = { Text("Door ${gIdx + 1} width ($unitSuffix)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (doorGroups.size > 1) "Double Door ${gIdx + 1} (${formatLength(spec.widthMm, unit)})"
-                                        else "Double Door (${formatLength(spec.widthMm, unit)})",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = AlumAmber,
-                                    )
-                                    Text(
-                                        if (spec.doubleDoorStyle == DoubleDoorStyle.SYMMETRIC) {
-                                            "Symmetric: 2 leaves of ${formatLength(spec.widthMm / 2, unit)}"
-                                        } else {
-                                            "Asymmetric: D1 (${formatLength(spec.resolvedLeaf1Mm, unit)}) + D2 (${formatLength(spec.resolvedLeaf2Mm, unit)})"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                FilterChip(
-                                    selected = true,
-                                    onClick = {
-                                        val next = if (spec.doubleDoorStyle == DoubleDoorStyle.SYMMETRIC) {
-                                            DoubleDoorStyle.ASYMMETRIC
-                                        } else {
-                                            DoubleDoorStyle.SYMMETRIC
-                                        }
-                                        onUpdateWall { it.withDoorStyle(gIdx, next) }
-                                    },
-                                    label = { Text(spec.doubleDoorStyle.shortLabel) },
+                            )
+                            if (spec.isDoubleDoor) {
+                                DoubleDoorControlCard(
+                                    title = "Double Door ${gIdx + 1}",
+                                    spec = spec,
+                                    unit = unit,
+                                    unitSuffix = unitSuffix,
+                                    wallId = wall.id,
+                                    groupIndex = gIdx,
+                                    compact = true,
+                                    onUpdateWall = onUpdateWall,
                                 )
-                            }
-
-                            if (spec.doubleDoorStyle == DoubleDoorStyle.ASYMMETRIC) {
-                                var d1Text by remember(wall.id, gIdx, unit, spec.resolvedLeaf1Mm) {
-                                    mutableStateOf(formatEditableLength(spec.resolvedLeaf1Mm, unit))
-                                }
-                                var d2Text by remember(wall.id, gIdx, unit, spec.resolvedLeaf2Mm) {
-                                    mutableStateOf(formatEditableLength(spec.resolvedLeaf2Mm, unit))
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    OutlinedTextField(
-                                        value = d1Text,
-                                        onValueChange = { txt ->
-                                            d1Text = txt
-                                            parseLengthToMm(txt, unit)?.let { d1Mm ->
-                                                onUpdateWall { it.withAsymmetricLeaves(gIdx, d1Mm, spec.resolvedLeaf2Mm) }
-                                            }
-                                        },
-                                        label = { Text("D1 ($unitSuffix)") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    OutlinedTextField(
-                                        value = d2Text,
-                                        onValueChange = { txt ->
-                                            d2Text = txt
-                                            parseLengthToMm(txt, unit)?.let { d2Mm ->
-                                                onUpdateWall { it.withAsymmetricLeaves(gIdx, spec.resolvedLeaf1Mm, d2Mm) }
-                                            }
-                                        },
-                                        label = { Text("D2 ($unitSuffix)") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
                             }
                         }
                     }
@@ -583,6 +531,143 @@ fun WorkingScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun DoubleDoorControlCard(
+    title: String,
+    spec: DoorSpec,
+    unit: UnitSystem,
+    unitSuffix: String,
+    wallId: Long,
+    groupIndex: Int,
+    compact: Boolean = false,
+    onUpdateWall: ((PartitionWall) -> PartitionWall) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = AlumAmber.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, AlumAmber.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AlumAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (spec.doubleDoorStyle == DoubleDoorStyle.SYMMETRIC) {
+                            "2× ${formatLength(spec.widthMm / 2, unit)}"
+                        } else {
+                            "${formatLength(spec.resolvedLeaf1Mm, unit)} + ${formatLength(spec.resolvedLeaf2Mm, unit)}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                FilterChip(
+                    selected = true,
+                    onClick = {
+                        val next = if (spec.doubleDoorStyle == DoubleDoorStyle.SYMMETRIC) {
+                            DoubleDoorStyle.ASYMMETRIC
+                        } else {
+                            DoubleDoorStyle.SYMMETRIC
+                        }
+                        onUpdateWall { it.withDoorStyle(groupIndex, next) }
+                    },
+                    label = { Text(spec.doubleDoorStyle.shortLabel, style = MaterialTheme.typography.labelSmall) },
+                )
+            }
+
+            if (spec.doubleDoorStyle == DoubleDoorStyle.ASYMMETRIC) {
+                var d1Text by remember(wallId, groupIndex, unit, spec.resolvedLeaf1Mm) {
+                    mutableStateOf(formatEditableLength(spec.resolvedLeaf1Mm, unit))
+                }
+                var d2Text by remember(wallId, groupIndex, unit, spec.resolvedLeaf2Mm) {
+                    mutableStateOf(formatEditableLength(spec.resolvedLeaf2Mm, unit))
+                }
+                if (compact) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = d1Text,
+                            onValueChange = { txt ->
+                                d1Text = txt
+                                parseLengthToMm(txt, unit)?.let { d1Mm ->
+                                    onUpdateWall { it.withAsymmetricLeaves(groupIndex, d1Mm, spec.resolvedLeaf2Mm) }
+                                }
+                            },
+                            label = { Text("D1 ($unitSuffix)", style = MaterialTheme.typography.labelSmall) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.labelMedium,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = d2Text,
+                            onValueChange = { txt ->
+                                d2Text = txt
+                                parseLengthToMm(txt, unit)?.let { d2Mm ->
+                                    onUpdateWall { it.withAsymmetricLeaves(groupIndex, spec.resolvedLeaf1Mm, d2Mm) }
+                                }
+                            },
+                            label = { Text("D2 ($unitSuffix)", style = MaterialTheme.typography.labelSmall) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.labelMedium,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = d1Text,
+                            onValueChange = { txt ->
+                                d1Text = txt
+                                parseLengthToMm(txt, unit)?.let { d1Mm ->
+                                    onUpdateWall { it.withAsymmetricLeaves(groupIndex, d1Mm, spec.resolvedLeaf2Mm) }
+                                }
+                            },
+                            label = { Text("D1 ($unitSuffix)", style = MaterialTheme.typography.labelSmall) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.labelMedium,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = d2Text,
+                            onValueChange = { txt ->
+                                d2Text = txt
+                                parseLengthToMm(txt, unit)?.let { d2Mm ->
+                                    onUpdateWall { it.withAsymmetricLeaves(groupIndex, spec.resolvedLeaf1Mm, d2Mm) }
+                                }
+                            },
+                            label = { Text("D2 ($unitSuffix)", style = MaterialTheme.typography.labelSmall) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.labelMedium,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -48,11 +48,14 @@ import com.alumcut.app.model.AlumItem
 import com.alumcut.app.model.AlumProject
 import com.alumcut.app.model.ProjectCalculationResult
 import com.alumcut.app.model.STOCK_BAR_LENGTH_MM
+import com.alumcut.app.model.STOCK_GLASS_HEIGHT_MM
+import com.alumcut.app.model.STOCK_GLASS_WIDTH_MM
 import com.alumcut.app.model.formatLength
 import com.alumcut.app.model.formatNumber
 import com.alumcut.app.ui.theme.AlumAmber
 import com.alumcut.app.ui.theme.AlumEmerald
 import com.alumcut.app.ui.theme.AlumTealDark
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -183,7 +186,12 @@ fun ResultsScreen(
                                 )
                                 Column(modifier = Modifier.weight(1.35f)) {
                                     Text(item.displayName, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(item.unitLabel + if (item.isProfile) " (${STOCK_BAR_LENGTH_MM}mm)" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val unitDetail = when {
+                                        item.isProfile -> "${item.unitLabel} (${STOCK_BAR_LENGTH_MM}mm)"
+                                        item == AlumItem.GLAZING -> "${item.unitLabel} (${STOCK_GLASS_WIDTH_MM}×${STOCK_GLASS_HEIGHT_MM}mm)"
+                                        else -> item.unitLabel
+                                    }
+                                    Text(unitDetail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Text(
                                     text = formatNumber(qty.toDouble()),
@@ -420,6 +428,157 @@ fun ResultsScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // TABLE 3: Glass Cut List (no per-row wastage; wastage % shown at the bottom)
+            val glass = result.glassResult
+            item {
+                Text(
+                    "Table 3 — Glass Cut List (${STOCK_GLASS_WIDTH_MM} × ${STOCK_GLASS_HEIGHT_MM} mm)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            if (glass.oversizedCuts.isNotEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AlumAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, AlumAmber.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                "Oversized Glass (> ${STOCK_GLASS_WIDTH_MM} × ${STOCK_GLASS_HEIGHT_MM} mm)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = AlumAmber,
+                            )
+                            glass.oversizedCuts.forEach { g ->
+                                Text(
+                                    "• ${g.partitionName} (${g.label}): ${g.widthMm} × ${g.heightMm} mm",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Glazing Panels",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${glass.totalPanels} panel${if (glass.totalPanels == 1) "" else "s"} (${STOCK_GLASS_WIDTH_MM} × ${STOCK_GLASS_HEIGHT_MM} mm)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        // Table 3 Header: Partition | Glass Cut List (no wastage column)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(AlumTealDark, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Partition",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.weight(0.95f),
+                            )
+                            Text(
+                                text = "Glass cut list",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.weight(2.05f),
+                            )
+                        }
+
+                        glass.cutsByPartition.forEachIndexed { idx, (partName, cuts) ->
+                            val cutLines = if (cuts.isEmpty()) {
+                                "—"
+                            } else {
+                                cuts.joinToString("\n") { g ->
+                                    val pTag = if (g.oversized) "OVERSIZED" else "P${g.panelNumber}"
+                                    val rotTag = if (g.rotated) " ↻" else ""
+                                    "$pTag (${g.label}): ${formatLength(g.widthMm, unit)} × ${formatLength(g.heightMm, unit)}$rotTag"
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (idx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        else Color.Transparent
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = partName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(0.95f).padding(end = 6.dp),
+                                )
+                                Text(
+                                    text = cutLines,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(2.05f),
+                                )
+                            }
+                        }
+
+                        // Footer row showing percentage of glass wastage
+                        HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Glass Wastage",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.1f%%", glass.wastePercent),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFeatureSettings = "tnum",
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = if (glass.wastePercent > 35.0) AlumAmber else MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }

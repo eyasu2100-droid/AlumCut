@@ -63,7 +63,7 @@ fun PartitionGridCanvas(
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(wall.columns, wall.rows, wall.totalWidthMm, wall.rowHeightsMm, wall.doorCells, wall.doorWidthMm) {
+            .pointerInput(wall.columns, wall.rows, wall.totalWidthMm, wall.rowHeightsMm, wall.doorCells, wall.doorWidthMm, wall.doorSpecs, wall.doubleDoorStyle) {
                 detectTapGestures(
                     onTap = { offset ->
                         val g = geom ?: return@detectTapGestures
@@ -176,7 +176,7 @@ fun PartitionGridCanvas(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
-        // 1. Cell fills
+        // 1. Cell glass fills for non-door enclosed cells
         for (r in 0 until wall.rows) {
             val yBot = ys[r]
             val yTop = ys[r + 1]
@@ -184,62 +184,7 @@ fun PartitionGridCanvas(
                 val x1 = xs[c]
                 val x2 = xs[c + 1]
                 val cellRect = Rect(x1, yTop, x2, yBot)
-                val isDoor = wall.hasDoorCell(r, c)
-                val enclosed = wall.isCellEnclosed(r, c)
-
-                if (isDoor) {
-                    drawRect(
-                        color = AlumAmber.copy(alpha = 0.18f),
-                        topLeft = cellRect.topLeft,
-                        size = cellRect.size,
-                    )
-                    val inset = min(5f, min(cellRect.width, cellRect.height) * 0.08f)
-                    val doorRect = Rect(x1 + inset, yTop + inset, x2 - inset, yBot)
-                    drawRect(
-                        color = AlumAmber,
-                        topLeft = doorRect.topLeft,
-                        size = doorRect.size,
-                        style = Stroke(width = 2.8f),
-                    )
-                    val midY = doorRect.bottom - doorRect.height * 0.43f
-                    drawLine(AlumAmber, Offset(doorRect.left, midY), Offset(doorRect.right, midY), strokeWidth = 2.5f)
-                    val dIdx = wall.doorGroupIndexForCol(c) ?: 0
-                    val dSpec = wall.doorSpecFor(dIdx)
-                    if (dSpec.isDoubleDoor) {
-                        val splitRatio = when (dSpec.doubleDoorStyle) {
-                            DoubleDoorStyle.SYMMETRIC -> 0.5f
-                            DoubleDoorStyle.ASYMMETRIC -> {
-                                val sum = (dSpec.resolvedLeaf1Mm + dSpec.resolvedLeaf2Mm).coerceAtLeast(1)
-                                (dSpec.resolvedLeaf1Mm.toFloat() / sum).coerceIn(0.18f, 0.85f)
-                            }
-                        }
-                        val splitX = doorRect.left + doorRect.width * splitRatio
-                        drawLine(AlumAmber, Offset(splitX, doorRect.top), Offset(splitX, doorRect.bottom), 2.2f)
-                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.left, doorRect.top), Offset(splitX, doorRect.center.y), 1.4f, pathEffect = swingDash)
-                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(splitX, doorRect.center.y), Offset(doorRect.left, doorRect.bottom), 1.4f, pathEffect = swingDash)
-                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.right, doorRect.top), Offset(splitX, doorRect.center.y), 1.4f, pathEffect = swingDash)
-                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(splitX, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.4f, pathEffect = swingDash)
-                        if (cellRect.width > 64f && cellRect.height > 40f && dSpec.doubleDoorStyle == DoubleDoorStyle.ASYMMETRIC) {
-                            val leafPaint = Paint(bayLabelPaint).apply {
-                                color = doorTagArgb
-                                textSize = min(13f, cellRect.width * 0.16f)
-                            }
-                            drawContext.canvas.nativeCanvas.drawText("D1", (doorRect.left + splitX) / 2f, midY + 18f, leafPaint)
-                            drawContext.canvas.nativeCanvas.drawText("D2", (splitX + doorRect.right) / 2f, midY + 18f, leafPaint)
-                        }
-                    } else {
-                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.right, doorRect.top), Offset(doorRect.left, doorRect.center.y), 1.6f, pathEffect = swingDash)
-                        drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.left, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.6f, pathEffect = swingDash)
-                    }
-                    if (cellRect.width > 48f && cellRect.height > 36f) {
-                        val tag = if (dSpec.isDoubleDoor) "2×D${dIdx + 1}" else "D${dIdx + 1}"
-                        val dp = Paint(bayLabelPaint).apply {
-                            color = doorTagArgb
-                            textSize = min(15f, cellRect.width * 0.22f)
-                        }
-                        drawContext.canvas.nativeCanvas.drawText(tag, cellRect.center.x, midY - 8f, dp)
-                    }
-                } else if (enclosed) {
+                if (!wall.hasDoorCell(r, c) && wall.isCellEnclosed(r, c)) {
                     drawRect(
                         color = glassFillColor,
                         topLeft = cellRect.topLeft,
@@ -249,10 +194,76 @@ fun PartitionGridCanvas(
             }
         }
 
-        // 2. Horizontal grid lines
+        // 1b. Door openings (merged across adjacent door cells/rows so vertical divider follows D1/D2, never grid lines)
+        val doorGroups = wall.doorGroups()
+        val doorRows = wall.doorRows()
+        if (doorGroups.isNotEmpty() && doorRows.isNotEmpty()) {
+            val rMin = doorRows.first()
+            val rMax = doorRows.last()
+            val yBot = ys[rMin]
+            val yTop = ys[rMax + 1]
+            doorGroups.forEachIndexed { dIdx, group ->
+                val x1 = xs[group.first()]
+                val x2 = xs[group.last() + 1]
+                val openRect = Rect(x1, yTop, x2, yBot)
+                drawRect(
+                    color = AlumAmber.copy(alpha = 0.18f),
+                    topLeft = openRect.topLeft,
+                    size = openRect.size,
+                )
+                val inset = min(5f, min(openRect.width, openRect.height) * 0.08f)
+                val doorRect = Rect(x1 + inset, yTop + inset, x2 - inset, yBot)
+                drawRect(
+                    color = AlumAmber,
+                    topLeft = doorRect.topLeft,
+                    size = doorRect.size,
+                    style = Stroke(width = 2.8f),
+                )
+                val midY = doorRect.bottom - doorRect.height * 0.43f
+                drawLine(AlumAmber, Offset(doorRect.left, midY), Offset(doorRect.right, midY), strokeWidth = 2.5f)
+                val dSpec = wall.doorSpecFor(dIdx)
+                if (dSpec.isDoubleDoor) {
+                    val splitRatio = when (dSpec.doubleDoorStyle) {
+                        DoubleDoorStyle.SYMMETRIC -> 0.5f
+                        DoubleDoorStyle.ASYMMETRIC -> {
+                            val sum = (dSpec.resolvedLeaf1Mm + dSpec.resolvedLeaf2Mm).coerceAtLeast(1)
+                            (dSpec.resolvedLeaf1Mm.toFloat() / sum).coerceIn(0.18f, 0.85f)
+                        }
+                    }
+                    val splitX = doorRect.left + doorRect.width * splitRatio
+                    drawLine(AlumAmber, Offset(splitX, doorRect.top), Offset(splitX, doorRect.bottom), 2.8f)
+                    drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.left, doorRect.top), Offset(splitX, doorRect.center.y), 1.4f, pathEffect = swingDash)
+                    drawLine(AlumAmber.copy(alpha = 0.8f), Offset(splitX, doorRect.center.y), Offset(doorRect.left, doorRect.bottom), 1.4f, pathEffect = swingDash)
+                    drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.right, doorRect.top), Offset(splitX, doorRect.center.y), 1.4f, pathEffect = swingDash)
+                    drawLine(AlumAmber.copy(alpha = 0.8f), Offset(splitX, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.4f, pathEffect = swingDash)
+                    if (openRect.width > 56f && openRect.height > 40f && dSpec.doubleDoorStyle == DoubleDoorStyle.ASYMMETRIC) {
+                        val leafPaint = Paint(bayLabelPaint).apply {
+                            color = doorTagArgb
+                            textSize = min(13f, openRect.width * 0.14f)
+                        }
+                        drawContext.canvas.nativeCanvas.drawText("D1", (doorRect.left + splitX) / 2f, midY + 18f, leafPaint)
+                        drawContext.canvas.nativeCanvas.drawText("D2", (splitX + doorRect.right) / 2f, midY + 18f, leafPaint)
+                    }
+                } else {
+                    drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.right, doorRect.top), Offset(doorRect.left, doorRect.center.y), 1.6f, pathEffect = swingDash)
+                    drawLine(AlumAmber.copy(alpha = 0.8f), Offset(doorRect.left, doorRect.center.y), Offset(doorRect.right, doorRect.bottom), 1.6f, pathEffect = swingDash)
+                }
+                if (openRect.width > 48f && openRect.height > 36f) {
+                    val tag = if (dSpec.isDoubleDoor) "2×D${dIdx + 1}" else "D${dIdx + 1}"
+                    val dp = Paint(bayLabelPaint).apply {
+                        color = doorTagArgb
+                        textSize = min(15f, openRect.width * 0.2f)
+                    }
+                    drawContext.canvas.nativeCanvas.drawText(tag, openRect.center.x, midY - 8f, dp)
+                }
+            }
+        }
+
+        // 2. Horizontal grid lines (skip strictly interior horizontal lines inside a multi-row door)
         for (r in 0..wall.rows) {
             val y = ys[r]
             for (c in 0 until wall.columns) {
+                if (r in 1 until wall.rows && wall.hasDoorCell(r - 1, c) && wall.hasDoorCell(r, c)) continue
                 val x1 = xs[c]
                 val x2 = xs[c + 1]
                 val active = wall.isHorizontalActive(r, c)
@@ -278,10 +289,11 @@ fun PartitionGridCanvas(
             }
         }
 
-        // 3. Vertical grid lines
+        // 3. Vertical grid lines (skip internal vertical line between adjacent door cells so asymmetric door divider is independent)
         for (c in 0..wall.columns) {
             val x = xs[c]
             for (r in 0 until wall.rows) {
+                if (c in 1 until wall.columns && wall.hasDoorCell(r, c - 1) && wall.hasDoorCell(r, c)) continue
                 val yBot = ys[r]
                 val yTop = ys[r + 1]
                 val active = wall.isVerticalActive(r, c)

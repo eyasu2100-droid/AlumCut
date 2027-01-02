@@ -103,7 +103,7 @@ fun HomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "AlumCut",
+                                    text = "AlumCut-LTZ",
                                     style = MaterialTheme.typography.headlineLarge,
                                     color = Color.White,
                                 )
@@ -178,8 +178,8 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text("Standard Rules Applied", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                        Text("• 13 items: L, T, Z, Kick-plate, Mid-rail, 90° & Oval Ferma + 6 accessories", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("• Stock bar: 5,970 mm usable • Leftovers pooled across saved partitions", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("• 14 items: L, T, Z, Kick-plate, Mid-rail, 90° & Oval Ferma, 6 accessories + Glazing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("• Stock: 5,970 mm bars • 1,830 × 3,300 mm glass panels • Leftover pooling", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("• Metric (mm) & FPS (ft/in), shaped grids, single & double doors", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

@@ -3,11 +3,16 @@ package com.alumcut.app.calc
 import com.alumcut.app.model.AlumItem
 import com.alumcut.app.model.CutPiece
 import com.alumcut.app.model.DoubleDoorStyle
+import com.alumcut.app.model.GlassCutPiece
+import com.alumcut.app.model.GlassResult
 import com.alumcut.app.model.PartitionCalculationResult
 import com.alumcut.app.model.PartitionWall
 import com.alumcut.app.model.ProfileLeftover
 import com.alumcut.app.model.ProjectCalculationResult
 import com.alumcut.app.model.STOCK_BAR_LENGTH_MM
+import com.alumcut.app.model.STOCK_GLASS_AREA_MM2
+import com.alumcut.app.model.STOCK_GLASS_HEIGHT_MM
+import com.alumcut.app.model.STOCK_GLASS_WIDTH_MM
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -124,6 +129,9 @@ object AlumCutCalculator {
                 .map { ProfileLeftover(it.barNumber, it.remainingMm, it.originPartition) }
         }
 
+        val glassResult = calculateGlazing(partitions)
+        totals[AlumItem.GLAZING] = glassResult.totalPanels.toLong()
+
         return ProjectCalculationResult(
             projectId = projectId,
             quantities = totals,
@@ -131,6 +139,7 @@ object AlumCutCalculator {
             totalBarsByProfile = totalBarsByProfile,
             finalLeftoversByProfile = finalLeftovers,
             oversizedCuts = oversizedAll,
+            glassResult = glassResult,
         )
     }
 
@@ -479,5 +488,170 @@ object AlumCutCalculator {
 
     private fun isInternalVertical(wall: PartitionWall, row: Int, vLine: Int): Boolean {
         return vLine in 1 until wall.columns && isBothSidesEnclosed(wall, row, vLine)
+    }
+
+    // ------------------------------------------------------------------
+    // 14. GLAZING (Stock panel 1830 × 3300 mm, 2D FFD guillotine packing)
+    //     Width deduction:  x - 40 mm (end grid or next to door), x - 30 mm (middle grid)
+    //     Height deduction: y - 120 mm (bottom row), y - 30 mm (middle row), y - 40 mm (top row)
+    // ------------------------------------------------------------------
+    private data class FreeRect(val x: Int, val y: Int, val w: Int, val h: Int)
+
+    private class GlassPanel(val panelNumber: Int) {
+        val freeRects = mutableListOf(FreeRect(0, 0, STOCK_GLASS_WIDTH_MM, STOCK_GLASS_HEIGHT_MM))
+
+        /** Tries to place a w×h piece (or rotated h×w) in this panel using First-Fit guillotine split. */
+        fun tryPlace(pw: Int, ph: Int): Boolean? {
+            // Returns Boolean = rotated (true/false), or null if it doesn't fit.
+            for (i in freeRects.indices) {
+                val r = freeRects[i]
+                val fitsNormal = pw <= r.w && ph <= r.h
+                val fitsRotated = ph <= r.w && pw <= r.h
+                if (!fitsNormal && !fitsRotated) continue
+
+                val rotated = !fitsNormal
+                val placedW = if (rotated) ph else pw
+                val placedH = if (rotated) pw else ph
+
+                freeRects.removeAt(i)
+                val rw = r.w - placedW
+                val rh = r.h - placedH
+                if (rw > 0 && rh > 0) {
+                    // Max-area guillotine split to preserve the largest contiguous leftover sheet
+                    if (rw.toLong() * r.h >= r.w.toLong() * rh) {
+                        freeRects.add(FreeRect(r.x + placedW, r.y, rw, r.h))
+                        freeRects.add(FreeRect(r.x, r.y + placedH, placedW, rh))
+                    } else {
+                        freeRects.add(FreeRect(r.x, r.y + placedH, r.w, rh))
+                        freeRects.add(FreeRect(r.x + placedW, r.y, rw, placedH))
+                    }
+                } else if (rw > 0) {
+                    freeRects.add(FreeRect(r.x + placedW, r.y, rw, r.h))
+                } else if (rh > 0) {
+                    freeRects.add(FreeRect(r.x, r.y + placedH, r.w, rh))
+                }
+                return rotated
+            }
+            return null
+        }
+    }
+
+    fun generateGlassCuts(wall: PartitionWall): List<GlassCutPiece> {
+        val cols = wall.columns.coerceIn(1, 15)
+        val rows = wall.rows.coerceIn(1, 6)
+        val bayWidths = wall.computedBayWidthsMm()
+        val rowHeights = wall.rowHeightsMm.take(rows)
+        val out = mutableListOf<GlassCutPiece>()
+
+        for (r in 0 until rows) {
+            val hDeduct = when {
+                r == 0 -> 120
+                r == rows - 1 -> 40
+                else -> 30
+            }
+            val glassH = rowHeights[r] - hDeduct
+            for (c in 0 until cols) {
+                if (wall.hasDoorCell(r, c)) continue
+                if (!wall.isCellEnclosed(r, c)) continue
+                val isEndOrNextToDoor = (c == 0) ||
+                    (c == cols - 1) ||
+                    (c > 0 && wall.hasDoorCell(r, c - 1)) ||
+                    (c < cols - 1 && wall.hasDoorCell(r, c + 1))
+                val wDeduct = if (isEndOrNextToDoor) 40 else 30
+                val glassW = bayWidths[c] - wDeduct
+                if (glassW > 0 && glassH > 0) {
+                    out.add(
+                        GlassCutPiece(
+                            widthMm = glassW,
+                            heightMm = glassH,
+                            label = "R${r + 1} B${c + 1}",
+                            partitionName = wall.name,
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    fun calculateGlazing(partitions: List<PartitionWall>): GlassResult {
+        val rawByPartition = partitions.map { it.name to generateGlassCuts(it) }
+        val allIndexed = mutableListOf<Pair<Int, GlassCutPiece>>()
+        rawByPartition.forEachIndexed { pIdx, (_, list) ->
+            list.forEach { piece -> allIndexed.add(pIdx to piece) }
+        }
+
+        if (allIndexed.isEmpty()) {
+            return GlassResult(
+                totalPanels = 0,
+                cutsByPartition = rawByPartition,
+            )
+        }
+
+        // Sort descending from longest side to shortest, then by area (FFD)
+        val sorted = allIndexed.sortedWith(
+            compareByDescending<Pair<Int, GlassCutPiece>> { max(it.second.widthMm, it.second.heightMm) }
+                .thenByDescending { it.second.widthMm.toLong() * it.second.heightMm.toLong() }
+        )
+
+        val panels = mutableListOf<GlassPanel>()
+        val placedMap = Array(partitions.size) { mutableListOf<GlassCutPiece>() }
+        val oversized = mutableListOf<GlassCutPiece>()
+        var totalCutAreaMm2 = 0L
+
+        for ((pIdx, piece) in sorted) {
+            val fitsStock = (piece.widthMm <= STOCK_GLASS_WIDTH_MM && piece.heightMm <= STOCK_GLASS_HEIGHT_MM) ||
+                (piece.heightMm <= STOCK_GLASS_WIDTH_MM && piece.widthMm <= STOCK_GLASS_HEIGHT_MM)
+            if (!fitsStock) {
+                val flagged = piece.copy(oversized = true)
+                oversized.add(flagged)
+                placedMap[pIdx].add(flagged)
+                continue
+            }
+
+            var assignedPanel = 0
+            var assignedRotated = false
+            for (panel in panels) {
+                val rot = panel.tryPlace(piece.widthMm, piece.heightMm)
+                if (rot != null) {
+                    assignedPanel = panel.panelNumber
+                    assignedRotated = rot
+                    break
+                }
+            }
+            if (assignedPanel == 0) {
+                val newPanel = GlassPanel(panels.size + 1)
+                val rot = newPanel.tryPlace(piece.widthMm, piece.heightMm) ?: false
+                panels.add(newPanel)
+                assignedPanel = newPanel.panelNumber
+                assignedRotated = rot
+            }
+
+            val placed = piece.copy(panelNumber = assignedPanel, rotated = assignedRotated)
+            placedMap[pIdx].add(placed)
+            totalCutAreaMm2 += piece.widthMm.toLong() * piece.heightMm.toLong()
+        }
+
+        val totalPanels = panels.size
+        val totalStockAreaMm2 = totalPanels.toLong() * STOCK_GLASS_AREA_MM2
+        val wastePercent = if (totalStockAreaMm2 > 0L) {
+            ((totalStockAreaMm2 - totalCutAreaMm2) * 100.0) / totalStockAreaMm2.toDouble()
+        } else {
+            0.0
+        }
+
+        val cutsByPartition = partitions.mapIndexed { pIdx, wall ->
+            val ordered = placedMap[pIdx].sortedWith(compareBy({ it.panelNumber }, { it.label }))
+            wall.name to ordered
+        }
+
+        return GlassResult(
+            totalPanels = totalPanels,
+            cutsByPartition = cutsByPartition,
+            oversizedCuts = oversized,
+            totalCutAreaMm2 = totalCutAreaMm2,
+            totalStockAreaMm2 = totalStockAreaMm2,
+            wastePercent = wastePercent,
+        )
     }
 }

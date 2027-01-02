@@ -65,9 +65,12 @@ class AlumCutCalculatorTest {
         assertEquals(4, ferma90.count { it == 860 }) // door cells: 900 - 40
         assertEquals(2, ferma90.count { it == 870 }) // above door: WD - 30
 
-        // Check grand total with example unit prices == 95,380
-        val grandTotal = AlumItem.entries.sumOf { (q[it] ?: 0L) * it.exampleUnitPrice }
-        assertEquals(95380.0, grandTotal, 0.01)
+        // Check 13-item subtotal with example unit prices == 95,380 (excluding new 14th item Glazing)
+        val first13Total = AlumItem.entries.filter { it != AlumItem.GLAZING }.sumOf { (q[it] ?: 0L) * it.exampleUnitPrice }
+        assertEquals(95380.0, first13Total, 0.01)
+        // Glazing (14th item) packs all 5 non-door glass panes onto 1830x3300mm panels
+        assertTrue((q[AlumItem.GLAZING] ?: 0L) >= 1L)
+        assertEquals(q[AlumItem.GLAZING], res.glassResult.totalPanels.toLong())
     }
 
     @Test
@@ -201,5 +204,65 @@ class AlumCutCalculatorTest {
         // Wall kick-plate reduced by bottom trim L=300: 3110 - 900 - 20 - 300 = 1890
         val kLengths = cuts[AlumItem.KICK_PLATE].orEmpty().map { it.lengthMm }
         assertTrue(1890 in kLengths)
+    }
+
+    @Test
+    fun glassCutsFollowBottomMiddleTopAndEndVsMiddleRules() {
+        // 4 cols (door at 0:0), 3 rows: bay widths = [920, 1000, 1000, 1000], rows = [1000, 1100, 700]
+        val wall = PartitionWall(
+            id = 1, name = "Glass 4x3", columns = 4, rows = 3,
+            totalWidthMm = 3920, rowHeightsMm = listOf(1000, 1100, 700),
+            doorWidthMm = 900, doorCells = setOf("0:0"),
+        )
+        val cuts = AlumCutCalculator.generateGlassCuts(wall).associateBy { it.label }
+
+        // Door cell excluded
+        assertTrue("R1 B1" !in cuts)
+
+        // Bottom row (h = y - 120 = 880)
+        assertEquals(960 to 880, cuts["R1 B2"]!!.let { it.widthMm to it.heightMm }) // next to door => -40
+        assertEquals(970 to 880, cuts["R1 B3"]!!.let { it.widthMm to it.heightMm }) // middle => -30
+        assertEquals(960 to 880, cuts["R1 B4"]!!.let { it.widthMm to it.heightMm }) // end => -40
+
+        // Middle row (h = y - 30 = 1070)
+        assertEquals(880 to 1070, cuts["R2 B1"]!!.let { it.widthMm to it.heightMm }) // end => -40
+        assertEquals(970 to 1070, cuts["R2 B2"]!!.let { it.widthMm to it.heightMm }) // middle => -30
+        assertEquals(970 to 1070, cuts["R2 B3"]!!.let { it.widthMm to it.heightMm }) // middle => -30
+        assertEquals(960 to 1070, cuts["R2 B4"]!!.let { it.widthMm to it.heightMm }) // end => -40
+
+        // Top row (h = y - 40 = 660)
+        assertEquals(880 to 660, cuts["R3 B1"]!!.let { it.widthMm to it.heightMm }) // end => -40
+        assertEquals(970 to 660, cuts["R3 B2"]!!.let { it.widthMm to it.heightMm }) // middle => -30
+        assertEquals(970 to 660, cuts["R3 B3"]!!.let { it.widthMm to it.heightMm }) // middle => -30
+        assertEquals(960 to 660, cuts["R3 B4"]!!.let { it.widthMm to it.heightMm }) // end => -40
+    }
+
+    @Test
+    fun glassFfdPackingComputesExactPanelsAndWastePercent() {
+        val p = PartitionWall(
+            id = 1, name = "Single Bay", columns = 1, rows = 1,
+            totalWidthMm = 1040, rowHeightsMm = listOf(2120), doorWidthMm = 0,
+        )
+        // Glass cut: (1040 - 40) x (2120 - 120) = 1000 x 2000 = 2,000,000 mm2
+        // Fits on 1 panel of 1830 x 3300 = 6,039,000 mm2
+        // Waste = (6,039,000 - 2,000,000) * 100 / 6,039,000 = 66.8819...%
+        val res = AlumCutCalculator.calculateGlazing(listOf(p))
+        assertEquals(1, res.totalPanels)
+        assertEquals(2_000_000L, res.totalCutAreaMm2)
+        assertEquals(6_039_000L, res.totalStockAreaMm2)
+        assertEquals((6_039_000L - 2_000_000L) * 100.0 / 6_039_000.0, res.wastePercent, 0.001)
+    }
+
+    @Test
+    fun glassOversizedPaneIsFlaggedWhenExceedingStockPanel() {
+        val huge = PartitionWall(
+            id = 1, name = "Huge Glass", columns = 1, rows = 1,
+            totalWidthMm = 2000, rowHeightsMm = listOf(3500), doorWidthMm = 0,
+        )
+        // Cut: 1960 x 3380 > 1830 x 3300 in both orientations
+        val res = AlumCutCalculator.calculateGlazing(listOf(huge))
+        assertEquals(0, res.totalPanels)
+        assertEquals(1, res.oversizedCuts.size)
+        assertTrue(res.oversizedCuts.first().oversized)
     }
 }

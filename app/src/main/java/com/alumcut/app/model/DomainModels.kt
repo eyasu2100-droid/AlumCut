@@ -6,6 +6,9 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 const val STOCK_BAR_LENGTH_MM = 5970
+const val STOCK_GLASS_WIDTH_MM = 1830
+const val STOCK_GLASS_HEIGHT_MM = 3300
+const val STOCK_GLASS_AREA_MM2 = STOCK_GLASS_WIDTH_MM.toLong() * STOCK_GLASS_HEIGHT_MM.toLong()
 
 @Serializable
 enum class UnitSystem(val label: String, val shortLabel: String) {
@@ -61,7 +64,8 @@ enum class AlumItem(
     T_CROSS(10, "T cross", "pcs", false, 90.0),
     DOOR_LOCK(11, "Door lock", "pcs", false, 3500.0),
     DOOR_HINGE(12, "Door hinge", "pcs", false, 800.0),
-    GASKET(13, "Gasket", "mm", false, 0.035);
+    GASKET(13, "Gasket", "mm", false, 0.035),
+    GLAZING(14, "Glazing", "panels", false, 12500.0);
 
     companion object {
         val profiles: List<AlumItem> get() = entries.filter { it.isProfile }
@@ -355,6 +359,25 @@ data class PartitionCalculationResult(
     val accessories: Map<AlumItem, Long>,
 )
 
+data class GlassCutPiece(
+    val widthMm: Int,
+    val heightMm: Int,
+    val label: String,
+    val partitionName: String,
+    val panelNumber: Int = 0,
+    val rotated: Boolean = false,
+    val oversized: Boolean = false,
+)
+
+data class GlassResult(
+    val totalPanels: Int = 0,
+    val cutsByPartition: List<Pair<String, List<GlassCutPiece>>> = emptyList(),
+    val oversizedCuts: List<GlassCutPiece> = emptyList(),
+    val totalCutAreaMm2: Long = 0L,
+    val totalStockAreaMm2: Long = 0L,
+    val wastePercent: Double = 0.0,
+)
+
 data class ProjectCalculationResult(
     val projectId: Long,
     val quantities: Map<AlumItem, Long>,
@@ -362,6 +385,7 @@ data class ProjectCalculationResult(
     val totalBarsByProfile: Map<AlumItem, Int>,
     val finalLeftoversByProfile: Map<AlumItem, List<ProfileLeftover>>,
     val oversizedCuts: List<CutPiece>,
+    val glassResult: GlassResult = GlassResult(),
 )
 
 fun formatLength(mm: Int, unit: UnitSystem): String = when (unit) {
